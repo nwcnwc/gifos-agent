@@ -23,7 +23,10 @@ test('hostKey: PBKDF2 over gifos-admin:<room>, verifier = first 24 hex of SHA-25
   assert.match(verifier, /^[0-9a-f]{24}$/);
   assert.deepEqual(hostKey('demo-room', ' correct horse \n'), { key, verifier }, 'the password is trimmed, as the page trims it');
   assert.notEqual(hostKey('demo-room2', 'correct horse').verifier, verifier, 'another room, another key');
-  assert.throws(() => hostKey('Demo Room', 'x'), /room name/);
+  assert.throws(() => hostKey('Demo/Room', 'x'), /room name/);
+  assert.throws(() => hostKey('Demo&Room', 'x'), /room name/);
+  assert.notEqual(hostKey('Demo Room', 'x').verifier, hostKey('demo room', 'x').verifier, 'case is kept: another spelling, another room');
+  assert.equal(hostKey('Cafe\u0301', 'x').verifier, hostKey('Caf\u00e9', 'x').verifier, 'NFC look-alikes are one room');
   assert.throws(() => hostKey('demo-room', ''), /host password/);
 });
 

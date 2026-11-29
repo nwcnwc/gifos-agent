@@ -7,14 +7,14 @@
 //   hostKey(room, password)  -> { key, verifier }   key: the seed as hex (secret), verifier: 24 hex digits (public)
 //   hostLink(link, password) -> { link, room, verifier, key }   the link with v= filled in (or checked, if it has one)
 import crypto from 'node:crypto';
+import { roomName } from './room-name.js';
 
-const ROOM = /^[a-z0-9-]{1,64}$/;
 const PKCS8_ED25519 = Buffer.from('302e020100300506032b657004220420', 'hex');
 
 export function hostKey(room, password) {
-  const r = String(room || '');
+  const r = roomName(String(room || ''));   // the NFC name: the key derives from it exactly
   const pw = String(password || '').trim();
-  if (!ROOM.test(r)) throw new Error('A hosted room name is 1 to 64 letters a-z, digits or dashes.');
+  if (!r) throw new Error('A hosted room name is 1 to 64 characters, without / or &.');
   if (!pw) throw new Error('Give the host password.');
   const seed = crypto.pbkdf2Sync(pw, 'gifos-admin:' + r, 310000, 32, 'sha256');
   const priv = crypto.createPrivateKey({ key: Buffer.concat([PKCS8_ED25519, seed]), format: 'der', type: 'pkcs8' });
@@ -32,6 +32,6 @@ export function hostLink(link, password) {
   const { key, verifier } = hostKey(room, password);
   const v = (h.get('v') || '').toLowerCase();
   if (v && v !== verifier) throw new Error('That host password is not this room\'s: the link\'s v= is another hosted room.');
-  if (!v) { h.set('v', verifier); u.hash = h.toString(); }
+  if (!v) u.hash = u.hash.replace(/^#?/, '#') + '&v=' + verifier;   // the room stays exactly as the link wrote it (percent-encoded)
   return { link: u.toString(), room, verifier, key };
 }
