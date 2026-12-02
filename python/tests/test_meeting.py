@@ -96,6 +96,15 @@ class MeetingTest(unittest.TestCase):
             await meet.leave()
         self.run_async(go())
 
+    def test_non_ascii_room_link_goes_to_the_seat_unchanged(self):
+        # The room-name rule lives in the Node seat; this package must not rewrite or reject a name.
+        async def go():
+            url = "https://example.invalid/meet#room=Caf%C3%A9%20%E6%97%A5%E6%9C%AC%20Nathan%20Smith"
+            meet = await join(url, name="Pyra", owner="Sam", command=CMD)
+            self.assertEqual((await meet.call("echo"))["log"][0]["join"], url)
+            await meet.leave()
+        self.run_async(go())
+
     def test_host_password_listed_credentials_and_stage_play(self):
         async def go():
             meet = await join("https://example.invalid/cast#room=x", name="Pyra", owner="Sam", command=CMD,

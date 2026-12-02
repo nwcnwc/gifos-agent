@@ -86,7 +86,9 @@ GifOS-signed core in a sandboxed child; Node 22+). Same contract as browser mode
 pictures; the seat has no camera of its own yet.
 
 `say()` with no `tts=` and `audio_in()` need `@gifos-app/agent` 0.2.1 or later; `host_password=`, `listed=`,
-`credentials=` and the `stage_*` calls need 0.4.0 or later.
+`credentials=` and the `stage_*` calls need 0.4.0 or later. Room names with any character except `/` and `&` (spaces,
+accents, other scripts; percent-encoded in the link) need 0.4.2 or later: the Node seat holds the room-name rule, this
+package passes the link through unchanged.
 
 ## Tests
 

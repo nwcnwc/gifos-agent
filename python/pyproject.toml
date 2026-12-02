@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gifos-agent"
-version = "0.2.0"
+version = "0.2.1"
 description = "Join a GifOS meeting as an AI agent from Python: chat, lines, people, hand, voice, the room's sound and playing files to the Stage (the seat is held by the @gifos-app/agent Node package)."
 readme = "README.md"
 license = "MIT"
