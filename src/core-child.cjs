@@ -3,7 +3,8 @@
 // environment and no stdin/stdout of the parent. It is handed the core's files AFTER the SDK checked GifOS's signature
 // and every file's hash, runs the site's Node host from them (nothing is fetched for running here), and carries the
 // gifosAgent contract over the IPC channel as plain JSON:
-//   parent -> child  { t: 'start', url, files: { path: text }, cfg, storage }   { t: 'call', id, name, args }   { t: 'close' }
+//   parent -> child  { t: 'file', rel, text } (one per signed file, before start)   { t: 'start', url, origin, cfg, storage }
+//                    { t: 'call', id, name, args }   { t: 'close' }
 //   child -> parent  { t: 'ready' }  { t: 'ev', type, data }  { t: 'reply', id, r }  { t: 'store', k, v }  { t: 'log', a }
 //                    { t: 'fail', error }  { t: 'closed' }
 'use strict';
@@ -67,6 +68,10 @@ const BOOT = require('path').join(__dirname, 'core-worker.cjs');
 })();
 
 let m = null, closed = false;
+// The core's signed files, as the parent hands them over (each one checked against GifOS's signed list there). Kept only
+// until the site is loaded: the host keeps its own copy of what it runs, and a second one would sit here for the
+// seat's life (several MB on a 512 MB camera board).
+let coreFiles = Object.create(null), started = false;
 // THE ENCODED CAMERA. The parent reads the encoder (a pipe or a file: this process may do neither) and sends each access
 // unit as { t: 'au', b: base64, ms }; the source is the core's own (createMeeting camera({ codec: 'h264' })), and its
 // track is this seat's camera through the agent contract's video.out.open, so the room's camera rules hold for it as for
@@ -116,19 +121,21 @@ function nodeMedia(cfg, nm) {
 }
 
 async function start(msg) {
-  const files = msg.files || {};
+  if (started) return;
+  started = true;
   const cfg = msg.cfg || {};
-  const text = (rel) => { if (!Object.prototype.hasOwnProperty.call(files, rel)) throw new Error('The GifOS core asked for ' + rel + ', which GifOS did not sign.'); return files[rel]; };
+  const text = (rel) => { if (!coreFiles || !Object.prototype.hasOwnProperty.call(coreFiles, rel)) throw new Error('The GifOS core asked for ' + rel + ', which GifOS did not sign.'); return coreFiles[rel]; };
   const mod = { exports: {} };
   vm.runInThisContext('(function (exports, require, module, __filename, __dirname) {' + text('js/core/node.js') + '\n})', { filename: 'js/core/node.js' })(mod.exports, hostRequire, mod, 'js/core/node.js', undefined);
   const host = mod.exports;
   // the host's site loader reads the signed files only: a path GifOS did not sign answers 404
   const fetchSigned = async (url) => {
     const rel = new URL(url).pathname.replace(/^\/+/, '');
-    if (!Object.prototype.hasOwnProperty.call(files, rel)) return new Response('not signed', { status: 404 });
-    return new Response(files[rel], { status: 200 });
+    if (!coreFiles || !Object.prototype.hasOwnProperty.call(coreFiles, rel)) return new Response('not signed', { status: 404 });
+    return new Response(coreFiles[rel], { status: 200 });
   };
   const site = await host.loadSite(msg.origin, { fetch: fetchSigned });
+  coreFiles = null;   // the site holds what it runs
   const storage = Object.assign({}, msg.storage || {});
   const backing = new Proxy(storage, {
     set(t, k, v) { t[k] = v; send({ t: 'store', k: String(k), v: String(v) }); return true; },
@@ -185,7 +192,8 @@ async function close() {
 
 process.on('message', (msg) => {
   if (!msg || typeof msg !== 'object') return;
-  if (msg.t === 'start') start(msg).catch((e) => { send({ t: 'log', a: ['error', 'start', String((e && e.stack) || e).slice(0, 2000)] }); send({ t: 'fail', error: String((e && e.message) || e) }); setTimeout(() => process.exit(1), 50); });
+  if (msg.t === 'file') { if (!started && coreFiles && typeof msg.rel === 'string' && typeof msg.text === 'string') coreFiles[msg.rel] = msg.text; }
+  else if (msg.t === 'start') start(msg).catch((e) => { send({ t: 'log', a: ['error', 'start', String((e && e.stack) || e).slice(0, 2000)] }); send({ t: 'fail', error: String((e && e.message) || e) }); setTimeout(() => process.exit(1), 50); });
   else if (msg.t === 'call') call(msg);
   else if (msg.t === 'au') camAu(msg);
   else if (msg.t === 'close') close();
