@@ -56,10 +56,13 @@ Wants=network-online.target
 [Service]
 User=camera
 Environment=GIFOS_CORE_MODE=1
+# small boards (512 MB): fewer malloc arenas and a small young generation for this process too (the core's process
+# gets both from the SDK)
+Environment=MALLOC_ARENA_MAX=2
 EnvironmentFile=/etc/gifos-camera.env
 # /etc/gifos-camera.env (mode 600): GIFOS_HOST_PASSWORD=...  GIFOS_ROOM_PASSWORD=...
 WorkingDirectory=/opt/gifos-camera
-ExecStart=/usr/bin/node node_modules/@gifos-app/agent/examples/security-camera.mjs porch --state /var/lib/gifos-camera
+ExecStart=/usr/bin/node --max-semi-space-size=2 node_modules/@gifos-app/agent/examples/security-camera.mjs porch --state /var/lib/gifos-camera
 Restart=always
 RestartSec=5
 StateDirectory=gifos-camera
