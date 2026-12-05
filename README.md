@@ -51,12 +51,17 @@ deep, a deep seat's mix can miss one Section-1 row's voice. Browser seats are no
 
 `join(url, { core: true, ... })` runs the meeting's GifOS-signed core in a sandboxed child process (no browser). Needs
 Node 22 or later. Only a core signed by GifOS runs; see [docs/core-trust.md](docs/core-trust.md). Voice, ears and
-pictures go through the core's Node media plane. The seat takes its row's duties like any seat. It has no camera of
-its own yet: `video.out` answers that it cannot make a camera with no browser.
+pictures go through the core's Node media plane. The seat takes its row's duties like any seat. Its camera can be an
+H.264 encoder (a camera module's hardware encoder, `rpicam-vid`, `ffmpeg`): join with `camera: 'h264'` and feed
+`meet.video.out.open({ codec: 'h264' })` the encoder's access units, which leave with no re-encode (see
+[docs/security-camera.md](docs/security-camera.md)). `hostPassword` and `roomPassword` work in core mode too: the seat
+hosts the room and sets its door password.
 
 More in `examples/`:
 - `echo-bot.mjs <link>`: runnable, no model or keys; answers chat, speaks, raises its hand, reports frame stats, leaves on "leave". Needs `espeak-ng`.
 - `core-bot.mjs <link>`: same idea with `{ core: true }` (Node 22+; no browser).
+- `security-camera.mjs <room>`: a Raspberry Pi with a camera module hosts a private meeting and shows its camera,
+  clear to anyone with the room password (core mode, H.264 passthrough; a systemd unit in docs/security-camera.md).
 - `claude-assistant.mjs <link>`: runnable; answers with Claude. Needs `npm i @anthropic-ai/sdk`, `ANTHROPIC_API_KEY`, and a voice (see below).
 - `join-and-talk.mjs`, `watch-and-react.mjs`: sketches; bring your own `ask()` / vision.
 - `shell-bridge.mjs` (`gifos-agent-bridge`): for agents with a shell, see below.

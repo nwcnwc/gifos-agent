@@ -40,10 +40,12 @@ test('hostLink: fills in v=, keeps a matching v=, refuses another room\'s v=', (
   assert.throws(() => hostLink('https://gifos.app/cast', 'pw1'), /names its room/);
 });
 
-test('join: listed needs hostPassword; hostPassword is browser mode', async () => {
+test('join: listed and roomPassword need hostPassword; an H.264 camera needs core mode', async () => {
   const { join } = await import('../../src/index.js');
   await assert.rejects(join('https://gifos.app/cast#room=demo-room', { name: "TV (Sam's assistant)", listed: 'https://gifos.tv/x' }), /listed needs hostPassword/);
-  await assert.rejects(join('https://gifos.app/cast#room=demo-room', { name: "TV (Sam's assistant)", hostPassword: 'pw', core: true }), /browser mode|core mode is off|GIFOS_CORE_MODE/i);
+  await assert.rejects(join('https://gifos.app/meet#room=demo-room', { name: "Cam (Sam's assistant)", roomPassword: 'pw' }), /roomPassword needs hostPassword/);
+  await assert.rejects(join('https://gifos.app/meet#room=demo-room', { name: "Cam (Sam's assistant)", camera: 'h264' }), /needs core mode/);
+  await assert.rejects(join('https://gifos.app/meet#room=demo-room', { name: "Cam (Sam's assistant)", camera: 'vp8', core: true }), /camera is 'h264'|core mode is off|GIFOS_CORE_MODE/i);
 });
 
 function playTransport(script) {

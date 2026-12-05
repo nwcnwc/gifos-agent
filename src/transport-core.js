@@ -109,6 +109,9 @@ export async function coreTransport(url, cfg = {}) {
   if (cfg.name) { store.set('gifos_name', cfg.name); store.set('gifos_meet_bar', '0'); }
   if (cfg.relay) store.set('gifos_relay', cfg.relay);
   if (cfg.room && cfg.password) store.set('gifos_vpw_' + cfg.room, cfg.password);
+  // entries the page keeps on a device for a room (the host key of a hosted room): set on every start, as the page
+  // itself would have them after "Host a private meeting"
+  for (const k of Object.keys(cfg.store || {})) store.set(k, String(cfg.store[k]));
   const session = cfg.name ? { gifos_appear_ok: '1' } : {};
 
   const wr = cfg.noWebrtc ? null : werift();
@@ -147,7 +150,7 @@ export async function coreTransport(url, cfg = {}) {
   });
   // meshC: room shape (2..5). createMeeting opts.globals GIFOS_SCALE.C; only with DEBUG=on in the link (gifos-net.js).
   const meshC = Number.isInteger(+cfg.meshC) && +cfg.meshC >= 2 && +cfg.meshC <= 5 ? +cfg.meshC : 0;
-  child.send({ t: 'start', url, origin: core.origin, files: core.texts, storage: store.data, cfg: { session, log: !!cfg.log, noWebrtc: !wr, werift: wr ? wr.main : null, opus: op ? op.main : null, opusNative: op ? op.native : null, libav: vp ? vp.main : null, meshC: meshC || undefined } });
+  child.send({ t: 'start', url, origin: core.origin, files: core.texts, storage: store.data, cfg: { session, log: !!cfg.log, noWebrtc: !wr, h264: cfg.camera === 'h264', werift: wr ? wr.main : null, opus: op ? op.main : null, opusNative: op ? op.native : null, libav: vp ? vp.main : null, meshC: meshC || undefined } });
 
   return {
     kind: 'core',
@@ -160,6 +163,11 @@ export async function coreTransport(url, cfg = {}) {
       if (!readyAt && !failed && !exited) await new Promise((res) => { const t = setTimeout(res, lim); readyWait.add(() => { clearTimeout(t); res(); }); });
       if (readyAt) return;
       throw new Error(failed || 'The meeting core did not start its agent API in ' + Math.round(lim / 1000) + ' s.');
+    },
+    // the H.264 camera's access units: fire and forget (one per picture), no answer
+    writeAu(au, ms) {
+      if (closed || exited) return false;
+      try { child.send({ t: 'au', b: Buffer.from(au.buffer ? new Uint8Array(au.buffer, au.byteOffset, au.byteLength) : au).toString('base64'), ms: typeof ms === 'number' ? ms : Date.now() }); return true; } catch (e) { return false; }
     },
     call(name, args) {
       if (closed || exited) return Promise.resolve({ ok: false, error: 'This meeting is closed.' });

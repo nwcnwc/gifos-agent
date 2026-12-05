@@ -14,8 +14,9 @@ import { CORE_MODE, CORE_MODE_OFF } from './flags.js';
 import { toWav, toPcm16 } from './audio.js';
 import { siteVersion, watchSite, compareVersions } from './site.js';
 import { hostKey, hostLink } from './host.js';
+import { accessUnits, h264File, h264Process, pipeCamera } from './h264.js';
 
-export { Meeting, agentName, lineMatches, PROTOCOL, EVENTS, ACTIONS, toWav, toPcm16, playwrightTransport, coreTransport, GIFOS_CORE_KEYS, MIN_CORE_BUILD, signedBytes, fetchSignedCore, CORE_MODE, siteVersion, watchSite, compareVersions, hostKey, hostLink };
+export { Meeting, agentName, lineMatches, PROTOCOL, EVENTS, ACTIONS, toWav, toPcm16, playwrightTransport, coreTransport, GIFOS_CORE_KEYS, MIN_CORE_BUILD, signedBytes, fetchSignedCore, CORE_MODE, siteVersion, watchSite, compareVersions, hostKey, hostLink, accessUnits, h264File, h264Process, pipeCamera };
 
 // The page address in agent mode. A hash that already carries meeting fields (#room=room) gets agent=1 too.
 export function agentUrl(link) {
@@ -59,7 +60,9 @@ function seated(meet, ms) {
 // core: true joins with no browser: the meeting's own core, signed by GifOS, runs in a sandboxed child process (loaded
 // from the meeting's site; docs/core-trust.md; coreKeys trusts your own signing key instead) over real WebRTC.
 // Voice, ears and pictures go through the core's Node media plane; the seat takes its row's duties like any seat.
-// No camera of its own yet: video.out answers that it cannot make a camera with no browser.
+// camera: 'h264' (core only): the seat's camera is an H.264 encoder (a camera module, rpicam-vid, ffmpeg); its links
+// offer H.264 and meet.video.out.open({ codec: 'h264' }) takes the encoder's access units with no re-encode (src/h264.js
+// pipeCamera feeds it from a process or a file). Without it a core seat has no camera of its own.
 // meshC (core only, for tests): room shape C (2..5). deriveMeet folds a C other than 5 into the relay session id: every seat of the room
 // must carry the same C, and a non-default C only takes effect with DEBUG=on in the link (gifos-net.js SCALE.C).
 // hostPassword: host the link's hosted room. The seat holds the room's host key (derived here; the password stays in
@@ -72,8 +75,10 @@ export async function join(url, opts = {}) {
   if (opts.core && !CORE_MODE) throw new Error(CORE_MODE_OFF);
   const name = agentName(opts.name, opts.owner);
   let store = {};
+  if (opts.camera && opts.camera !== 'h264') throw new Error("camera is 'h264' (an H.264 encoder's output), the only encoded camera a core seat takes.");
+  if (opts.camera && !opts.core) throw new Error("camera: 'h264' needs core mode (join with { core: true }); in a browser the page makes its own camera.");
+  if (opts.roomPassword && !opts.hostPassword) throw new Error('roomPassword needs hostPassword: the room\'s host sets its door password.');
   if (opts.hostPassword) {
-    if (opts.core) throw new Error('hostPassword works in browser mode for now (join without { core: true }).');
     const h = hostLink(url, opts.hostPassword);
     url = h.link;
     store['gifos_vadm_' + h.room + '.' + h.verifier] = h.key;
@@ -84,7 +89,7 @@ export async function join(url, opts = {}) {
   } else if (opts.listed) throw new Error('listed needs hostPassword: only the room\'s host keeps its listing live.');
   // The agent's own profile keeps its person key, so it is the same person across joins.
   const profile = opts.profile || path.join(os.homedir(), '.gifos-agent', slug(name) + '-' + crypto.createHash('sha256').update(name).digest('hex').slice(0, 6));
-  if (opts.core) return joinCore(url, name, profile, opts);
+  if (opts.core) return joinCore(url, name, profile, Object.assign({}, opts, { store }));
   const chromium = opts.chromium || (await import('playwright')).chromium;
   const { context, used } = await launch(chromium, profile, opts);
   const page = context.pages()[0] || await context.newPage();
@@ -102,6 +107,7 @@ export async function join(url, opts = {}) {
     const st = await meet.state().catch(() => null);
     if (!(st && st.joined)) await sit; else sit.catch(() => {});
     if (opts.owner || opts.notesTo) await meet.profile({ owner: opts.owner, notesTo: opts.notesTo }).catch(() => {});
+    if (opts.roomPassword) await lockRoom(meet, opts.roomPassword);
   } catch (e) {
     sit.catch(() => {});
     await context.close().catch(() => {});
@@ -110,9 +116,25 @@ export async function join(url, opts = {}) {
   return meet;
 }
 
+// roomPassword: the hosted room's door password, set by its host once seated (the host's Save in the room's guard
+// settings). A hosted room shows clear video only with a password set, its host present and the tile's own consent.
+// Setting a password sends every other seat to the door, so a host that comes back (a restart) and already holds the
+// room's password (its profile kept it) leaves the door as it is.
+async function lockRoom(meet, pw, ms = 30000) {
+  const end = Date.now() + ms;
+  let last = null;
+  for (;;) {
+    const st = await meet.state().catch(() => null);
+    if (st && st.room && st.room.locked) return;
+    try { await meet.call('room', { op: 'guard.password', args: { value: String(pw) } }); return; } catch (e) { last = e; }
+    if (Date.now() > end) throw new Error('The room password could not be set: ' + ((last && last.message) || 'no answer'));
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+}
+
 async function joinCore(url, name, profile, opts) {
   const tts = opts.tts || (opts.voice === false ? null : await kokoroTts(opts.kokoro || {}));   // the voice first: the seat speaks through the core's media plane
-  const transport = await coreTransport(agentUrl(url), { name, relay: opts.relay, room: roomOf(url), password: opts.password, profile, coreKeys: opts.coreKeys, log: opts.log, meshC: opts.meshC });
+  const transport = await coreTransport(agentUrl(url), { name, relay: opts.relay, room: roomOf(url), password: opts.password, profile, coreKeys: opts.coreKeys, log: opts.log, meshC: opts.meshC, store: opts.store, camera: opts.camera });
   const meet = new Meeting(transport, { tts });
   meet.core = true;
   meet.link = url;
@@ -123,6 +145,7 @@ async function joinCore(url, name, profile, opts) {
     const st = await meet.state().catch(() => null);
     if (!(st && st.joined)) await sit; else sit.catch(() => {});
     if (opts.owner || opts.notesTo) await meet.profile({ owner: opts.owner, notesTo: opts.notesTo }).catch(() => {});
+    if (opts.roomPassword) await lockRoom(meet, opts.roomPassword);
   } catch (e) {
     sit.catch(() => {});
     await transport.close().catch(() => {});

@@ -67,6 +67,34 @@ const BOOT = require('path').join(__dirname, 'core-worker.cjs');
 })();
 
 let m = null, closed = false;
+// THE ENCODED CAMERA. The parent reads the encoder (a pipe or a file: this process may do neither) and sends each access
+// unit as { t: 'au', b: base64, ms }; the source is the core's own (createMeeting camera({ codec: 'h264' })), and its
+// track is this seat's camera through the agent contract's video.out.open, so the room's camera rules hold for it as for
+// anyone's. A viewer's keyframe ask comes back to the parent as the event camera.keyframe.
+let cam = null;
+async function camOpen(args) {
+  if (!m || typeof m.camera !== 'function') return { ok: false, error: "This site's GifOS core has no H.264 camera." };
+  const a = m.agent();
+  if (!a) return { ok: false, error: 'The meeting has no agent API yet.' };
+  camClose();
+  let src;
+  try { src = m.camera({ codec: 'h264' }); } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
+  const r = await a.call('video.out.open', { track: src.track, blur: args && (args.blur === 0 || args.blur === 1 || args.blur === 2) ? args.blur : 0 });
+  if (!r || r.ok === false) { src.close(); return r || { ok: false, error: 'The camera could not start.' }; }
+  cam = { src, port: r.port };
+  src.onKeyframe((why) => send({ t: 'ev', type: 'camera.keyframe', data: { why: String(why || 'pli') } }));
+  return { ok: true, port: r.port, blur: r.blur };
+}
+function camClose() {
+  if (!cam) return;
+  const c = cam; cam = null;
+  try { const a = m && m.agent(); if (a) a.call('video.out.close', { port: c.port }).catch(() => {}); } catch (e) {}
+  c.src.close();
+}
+function camAu(msg) {
+  if (!cam || typeof msg.b !== 'string' || msg.b.length > 4 * 1024 * 1024) return;
+  cam.src.write(Buffer.from(msg.b, 'base64'), typeof msg.ms === 'number' ? msg.ms : undefined);
+}
 
 // The Node media plane's codecs, from the files the SDK resolved (the only folders this process may read), handed to
 // the host as gifos meet.js --core-media hands them: the host's require loads builtins only, so it cannot load them.
@@ -75,6 +103,9 @@ let m = null, closed = false;
 //   (the decoders), only when the site has a Node video port: camera, packing and forwarding of pictures.
 function nodeMedia(cfg, nm) {
   const media = { Opus: require(String(cfg.opus)) };
+  // an H.264 camera (join camera: 'h264'): the seat's links offer H.264, and the core's H.264 port carries the encoder's
+  // access units as they are (no codec runs here for it)
+  if (cfg.h264 && nm.h264) media.h264 = true;
   if (cfg.opusNative) { const file = String(cfg.opusNative); media.opusNative = () => require(file)(); }
   if (cfg.libav && nm.video) {
     armThreads(cfg.libav);
@@ -133,7 +164,11 @@ async function call(msg) {
   const a = m.agent();
   if (!a) return send({ t: 'reply', id: msg.id, r: { ok: false, error: 'The meeting has no agent API yet.' } });
   let r;
-  try { r = await a.call(String(msg.name), msg.args || {}); } catch (e) { r = { ok: false, error: String((e && e.message) || e) }; }
+  const name = String(msg.name);
+  if (name === 'camera.open') r = await camOpen(msg.args || {});
+  else if (name === 'camera.close') { camClose(); r = { ok: true }; }
+  else if (name === 'camera.stats') r = cam ? { ok: true, stats: cam.src.stats() } : { ok: false, error: 'No camera is open.' };
+  else try { r = await a.call(name, msg.args || {}); } catch (e) { r = { ok: false, error: String((e && e.message) || e) }; }
   if (r && typeof r === 'object') { delete r.track; delete r.onFrame; }
   const p = plain(r);
   send({ t: 'reply', id: msg.id, r: p === undefined ? { ok: false, error: 'The meeting answered something that cannot be carried.' } : p });
@@ -142,6 +177,7 @@ async function call(msg) {
 async function close() {
   if (closed) return;
   closed = true;
+  camClose();
   try { if (m) await m.close(); } catch (e) {}
   send({ t: 'closed' });
   setTimeout(() => process.exit(0), 50);
@@ -151,6 +187,7 @@ process.on('message', (msg) => {
   if (!msg || typeof msg !== 'object') return;
   if (msg.t === 'start') start(msg).catch((e) => { send({ t: 'log', a: ['error', 'start', String((e && e.stack) || e).slice(0, 2000)] }); send({ t: 'fail', error: String((e && e.message) || e) }); setTimeout(() => process.exit(1), 50); });
   else if (msg.t === 'call') call(msg);
+  else if (msg.t === 'au') camAu(msg);
   else if (msg.t === 'close') close();
 });
 process.on('disconnect', () => { close(); });

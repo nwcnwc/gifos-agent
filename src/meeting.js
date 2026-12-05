@@ -150,6 +150,7 @@ export class Meeting {
   }
 
   async _videoOut(o = {}) {
+    if (o.codec === 'h264') return this._h264Out(o);
     const r = await this.call('video.out.open', { width: o.width || 640, height: o.height || 360, fps: o.fps || 15 });
     const self = this;
     return {
@@ -159,6 +160,24 @@ export class Meeting {
         ? { port: r.port, jpeg: b64(f) }
         : { port: r.port, rgba: b64(f.rgba), w: f.width, h: f.height }),
       close: () => self.call('video.out.close', { port: r.port }),
+    };
+  }
+
+  // An H.264 camera (core mode, joined with camera: 'h264'): write(au, ms) hands over one access unit (Annex B, one
+  // picture) exactly as the encoder made it; it leaves with no re-encode. onKeyframe(fn): a viewer lost the picture,
+  // ask the encoder for an IDR if it can (src/h264.js pipeCamera does this for a source). blur: 0 (No blur) by default,
+  // so the camera consents to clear video; the room still decides (a hosted room with a password and its host present).
+  async _h264Out(o = {}) {
+    if (!this.core || typeof this.t.writeAu !== 'function') throw new Error('An H.264 camera needs core mode: join with { core: true, camera: \'h264\' }.');
+    const r = await this.call('camera.open', { blur: o.blur === undefined ? 0 : o.blur });
+    const self = this;
+    return {
+      id: r.port,
+      blur: r.blur,
+      write: (au, ms) => self.t.writeAu(au, ms),
+      onKeyframe: (fn) => self.on('camera.keyframe', (d) => fn((d && d.why) || 'pli')),
+      stats: async () => (await self.call('camera.stats')).stats,
+      close: () => self.call('camera.close'),
     };
   }
 
