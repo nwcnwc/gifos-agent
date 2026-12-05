@@ -9,6 +9,9 @@
 //                    { t: 'fail', error }  { t: 'closed' }
 'use strict';
 const vm = require('vm');
+// The one variable the parent sets (transport-core.js SMALL BOARDS) was read by glibc as this process started: the core
+// sees an empty environment.
+delete process.env.MALLOC_ARENA_MAX;
 
 const send = (m) => { try { if (process.connected) process.send(m); } catch (e) {} };
 const plain = (x) => { try { return x === undefined ? undefined : JSON.parse(JSON.stringify(x)); } catch (e) { return undefined; } };

@@ -125,8 +125,13 @@ export async function coreTransport(url, cfg = {}) {
   const child = fork(CHILD, [], {
     // a thread only for the VP8 encoder, and only through the child's boxed Worker (core-child.cjs THREADS)
     execArgv: ['--permission', '--allow-fs-read=' + CHILD].concat(wr ? ['--allow-fs-read=' + wr.root] : [], op ? read(op.root) : [],
-      vp ? read(vp.root).concat(['--allow-fs-read=' + WORKER, '--allow-worker']) : [], ['--max-old-space-size=1024']),
-    env: {}, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], serialization: 'json',
+      vp ? read(vp.root).concat(['--allow-fs-read=' + WORKER, '--allow-worker']) : [], ['--max-old-space-size=1024', '--max-semi-space-size=2']),
+    // SMALL BOARDS (a 512 MB camera). The media plane makes short-lived garbage at a steady rate (RTP packets, frames), and
+    // V8 grows its young generation for that to 16 MB semi-spaces that stay resident; 2 MB holds it at no CPU cost we
+    // could measure. glibc gives every thread that allocates an arena of its own (the encoder thread, the thread pool);
+    // two are plenty. Together: a camera with 3 viewers 174 -> 139 MB (NODEMEM 12-05). core-child.cjs removes the variable
+    // before the core runs, so the core still sees an empty environment.
+    env: { MALLOC_ARENA_MAX: '2' }, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], serialization: 'json',
   });
   const childLog = (d) => { if (cfg.log) cfg.log('child', String(d).slice(0, 4000)); };
   child.stdout.on('data', childLog);
