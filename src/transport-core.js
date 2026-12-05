@@ -121,10 +121,16 @@ export async function coreTransport(url, cfg = {}) {
   const wr = cfg.noWebrtc ? null : werift();
   const op = wr ? opus() : null;   // media rides the peer links: no WebRTC, no media
   const vp = op && plane ? vp8() : null;
+  // THE DEBUG LOG'S FOLDER (a seat with DEBUG on keeps a 10 MB rolling log there: js/meet-debuglog.js diskBackend). It is
+  // cfg.debugLogDir, else debug-log inside the profile folder; the one folder the core process may write. None (no profile, or
+  // a folder that cannot be made) = the log stays in the core's memory (4 MB ring).
+  let debugDir = null;
+  const wantDir = cfg.debugLogDir || (cfg.profile ? path.join(cfg.profile, 'debug-log') : null);
+  if (wantDir) { try { debugDir = path.resolve(wantDir); fs.mkdirSync(debugDir, { recursive: true }); } catch (e) { debugDir = null; } }
   const read = (root) => (wr && root.startsWith(wr.root + path.sep) ? [] : ['--allow-fs-read=' + root]);
   const child = fork(CHILD, [], {
     // a thread only for the VP8 encoder, and only through the child's boxed Worker (core-child.cjs THREADS)
-    execArgv: ['--permission', '--allow-fs-read=' + CHILD].concat(wr ? ['--allow-fs-read=' + wr.root] : [], op ? read(op.root) : [],
+    execArgv: ['--permission', '--allow-fs-read=' + CHILD].concat(debugDir ? ['--allow-fs-read=' + debugDir, '--allow-fs-write=' + debugDir] : [], wr ? ['--allow-fs-read=' + wr.root] : [], op ? read(op.root) : [],
       vp ? read(vp.root).concat(['--allow-fs-read=' + WORKER, '--allow-worker']) : [], ['--max-old-space-size=1024', '--max-semi-space-size=2']),
     // SMALL BOARDS (a 512 MB camera). The media plane makes short-lived garbage at a steady rate (RTP packets, frames), and
     // V8 grows its young generation for that to 16 MB semi-spaces that stay resident; 2 MB holds it at no CPU cost we
@@ -172,7 +178,7 @@ export async function coreTransport(url, cfg = {}) {
     try { child.kill(); } catch (e2) {}
     throw e;
   }
-  child.send({ t: 'start', url, origin: core.origin, storage: store.data, cfg: { session, log: !!cfg.log, noWebrtc: !wr, h264: cfg.camera === 'h264', werift: wr ? wr.main : null, opus: op ? op.main : null, opusNative: op ? op.native : null, libav: vp ? vp.main : null, meshC: meshC || undefined } });
+  child.send({ t: 'start', url, origin: core.origin, storage: store.data, cfg: { session, debugDir, log: !!cfg.log, noWebrtc: !wr, h264: cfg.camera === 'h264', werift: wr ? wr.main : null, opus: op ? op.main : null, opusNative: op ? op.native : null, libav: vp ? vp.main : null, meshC: meshC || undefined } });
 
   return {
     kind: 'core',

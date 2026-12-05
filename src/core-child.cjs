@@ -153,6 +153,8 @@ async function start(msg) {
     media: webrtc && cfg.opus && site.files && site.files.nodeMedia ? nodeMedia(cfg, site.files.nodeMedia) : undefined,   // the Node media plane (a core that has one)
     log: cfg.log ? (lvl, ...a) => send({ t: 'log', a: [String(lvl)].concat(a.map((x) => String((x && x.stack) || x).slice(0, 2000))) }) : undefined,
     globals,
+    // the debug log's folder (the one folder this process may write), made only when a DEBUG seat asks for it
+    debugDisk: typeof cfg.debugDir === 'string' && cfg.debugDir ? () => host.debugDisk(cfg.debugDir, require('fs')) : undefined,
   });
   let hooked = false;
   const hook = () => {
