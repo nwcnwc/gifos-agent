@@ -25,8 +25,10 @@ Rooms where a check is required (every room listed on gifos.tv, every open room,
 turned "Block explicit content" off) check every camera picture before it leaves, on this computer, exactly as a browser
 does: the same models, the same rules. The SDK runs them:
 
-- `onnxruntime-node` (installed with this package as an optional dependency; Linux x64 and arm64, macOS, Windows). Where
-  it cannot install (32-bit ARM) the SDK downloads ONNX Runtime's WebAssembly build instead: slower and larger.
+- ONNX Runtime's native CPU build (Linux x64 and arm64, macOS, Windows): the SDK downloads the pinned `onnxruntime-node`
+  package once from the npm registry, checks it against its pinned SHA-512 and keeps only this computer's build (an
+  `onnxruntime-node` you installed yourself is used first). Where there is none (32-bit ARM, no registry) the SDK downloads
+  ONNX Runtime's WebAssembly build instead, slower and larger, and says so in its log.
 - `ffmpeg` on the PATH, to decode the camera's latest keyframe when the check looks (`sudo apt install ffmpeg`).
 - The models are downloaded once from the GifOS model host, checked byte for byte against their published SHA-256, and kept
   in the profile folder (`xv-cache`).
@@ -34,7 +36,7 @@ does: the same models, the same rules. The SDK runs them:
 Nothing is loaded until a picture needs checking, and everything is released a minute after none does. The camera looks
 at its own picture on a phone's schedule (one look every few seconds, at most a few percent of one core). A picture is
 held, and viewers see a plain grey picture, until its first look passes, while a look finds it explicit, and whenever the
-check cannot run (no `ffmpeg`, a model that will not download, `onnxruntime-node` missing): a camera that cannot check
+check cannot run (no `ffmpeg`, a model or runtime that will not download): a camera that cannot check
 never sends its picture where a check is required.
 
 Memory: the first model needs about 100 MB more. The second, confirming model (used only when the first finds a picture

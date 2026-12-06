@@ -9,10 +9,12 @@
 //                stretches a frame to the model's input.
 // Frames and scores never leave this computer. The only request is the model download from the GifOS model host.
 //
-// RUNTIME: ONNX Runtime's native CPU build (the optional dependency onnxruntime-node: Linux x64/arm64, macOS, Windows), on one
-// thread, in a worker thread so a look never stalls the meeting's sound and pictures. Where it is not installed (32-bit ARM, an
-// install that skipped it) the same ONNX Runtime Web build a browser runs, downloaded and checked by its own pins
-// (video.json "runtime"). Measured (NODEXV 12-05): x86 the native build is ~3.5x faster and uses about a third of the memory.
+// RUNTIME: ONNX Runtime's native CPU build (Linux x64/arm64, macOS, Windows: an onnxruntime-node the user installed, else the
+// pinned npm build fetched and checked by src/ort-native.js, never through its GPU-fetching install script), on one thread,
+// in a worker thread so a look never stalls the meeting's sound and pictures. Where there is none (32-bit ARM, no registry)
+// the same ONNX Runtime Web build a browser runs, downloaded and checked by its own pins (video.json "runtime"), and the
+// seat SAYS so (a log line and one process warning). Measured (NODEXV 12-05): x86 the native build is ~3.5x faster and uses
+// about a third of the memory.
 import { Worker } from 'node:worker_threads';
 import { createRequire } from 'node:module';
 import { spawn, spawnSync } from 'node:child_process';
@@ -21,6 +23,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { nativeOrt } from './ort-native.js';
 
 const require = createRequire(import.meta.url);
 
@@ -91,10 +94,7 @@ function workerMain() {
   });
 }
 
-// Is the native build here (installed and loadable on this machine)? -> its path, or ''
-function nativeOrt() {
-  try { const p = require.resolve('onnxruntime-node'); require(p); return p; } catch (e) { return ''; }
-}
+let warnedWeb = false;   // one process warning per process, however many seats
 function hasFfmpeg(bin) {
   try { return spawnSync(bin, ['-hide_banner', '-version'], { stdio: 'ignore', timeout: 10000 }).status === 0; } catch (e) { return false; }
 }
@@ -102,6 +102,7 @@ const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 
 // xvRunner(opts) -> the runner the core takes as opts.media.xv (or the SDK's core child reaches over its channel).
 //   opts.cacheDir  where checked models are kept (default <os cache>/gifos-agent/xv); opts.runtime 'auto' | 'native' | 'web'
+//                  (or GIFOS_XV_RUNTIME=web); opts.ortDir where the fetched native runtime is kept (src/ort-native.js)
 //   opts.maxModelBytes  the largest model file this computer loads (default: what fits in half its memory)
 //   opts.ffmpeg    the ffmpeg to decode an H.264 camera's keyframes with (default 'ffmpeg' on PATH; false: none)
 //   opts.fetch     a fetch (tests); opts.log(line)
@@ -112,8 +113,18 @@ export function xvRunner(opts = {}) {
   const f = opts.fetch || globalThis.fetch;
   const log = typeof opts.log === 'function' ? opts.log : () => {};
   const test = opts.test || null;
-  const native = opts.runtime === 'web' ? '' : nativeOrt();
-  if (opts.runtime === 'native' && !native) throw new Error('onnxruntime-node is not installed or does not load on this machine');
+  let native = null, nativeWhy = '';   // resolved at the first check (a fetch may be needed): a path, or '' and the reason
+  async function pickRuntime() {
+    if (native !== null) return;
+    if (opts.runtime === 'web' || (opts.runtime !== 'native' && process.env.GIFOS_XV_RUNTIME === 'web')) { native = ''; nativeWhy = 'the WebAssembly runtime was asked for'; return; }
+    const r = await nativeOrt({ dir: opts.ortDir, fetch: f, log });
+    if (r.path) { native = r.path; log('xv runtime: native ONNX Runtime (' + r.how + ')'); return; }
+    if (opts.runtime === 'native') throw new Error('this device cannot run the video check: no native ONNX Runtime (' + r.why + ')');
+    native = ''; nativeWhy = r.why;
+    const say = 'GifOS agent: the native ONNX Runtime is not available here (' + r.why + '); the explicit-video check runs on the slower WebAssembly build';
+    log('xv runtime: ' + say);
+    if (!warnedWeb) { warnedWeb = true; try { process.emitWarning(say, 'GifOSAgentWarning'); } catch (e) {} }
+  }
   // A SMALL BOARD: a model whose loaded size would not fit this computer is refused (the core reads "cannot run the video
   // check": it holds the picture where a check is required) instead of the board running out of memory and the whole seat
   // dying. Loaded, a model takes about LOAD_FACTOR times its file (measured: the 90 MB confirming model ~450 MB resident);
@@ -168,7 +179,14 @@ export function xvRunner(opts = {}) {
   async function thread(entry) {
     if (wReady) return wReady;
     wReady = (async () => {
-      const data = native ? { native } : { web: await webRuntime(entry.base, entry.runtime || {}) };
+      await pickRuntime();
+      let data;
+      if (native) data = { native };
+      else {
+        try { data = { web: await webRuntime(entry.base, entry.runtime || {}) }; } catch (e) {
+          throw new Error(String((e && e.message) || e) + ' (and no native ONNX Runtime: ' + nativeWhy + ')');
+        }
+      }
       w = new Worker('(' + workerMain.toString() + ')()', { eval: true, workerData: data });
       w.on('message', (m) => { const cb = waiting.get(m.seq); if (!cb) return; waiting.delete(m.seq); if (m.op === 'error') cb.bad(new Error(m.error)); else cb.ok(m); });
       const dead = (why) => { for (const cb of waiting.values()) cb.bad(new Error(why)); waiting.clear(); w = null; wReady = null; loaded.clear(); };
@@ -180,7 +198,7 @@ export function xvRunner(opts = {}) {
     return wReady;
   }
   return {
-    runtime: native ? 'native' : 'web',
+    get runtime() { return native === null ? 'unknown' : native ? 'native' : 'web'; },
     async load(entry) {
       if (test && test.failLoad) throw new Error('download failed: forced load failure (test)');
       if (loaded.has(entry.id)) return loaded.get(entry.id);
