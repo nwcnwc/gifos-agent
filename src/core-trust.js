@@ -63,7 +63,8 @@ export async function fetchSignedCore(origin, opts = {}) {
 export async function openSignedCore(origin, opts = {}) {
   const fetchFn = opts.fetch || globalThis.fetch;
   const keys = opts.keys && opts.keys.length ? opts.keys : GIFOS_CORE_KEYS;
-  const base = new URL('/', origin).href;
+  // path: a folder of the site that holds a signed core of its own (a release's /versions/<x>/); the root by default
+  const base = new URL(opts.path || '/', origin).href;
   const get = async (rel) => {
     let last = null;
     for (let i = 0; i < 4; i++) {

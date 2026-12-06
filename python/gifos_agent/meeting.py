@@ -175,7 +175,11 @@ class Meeting:
             self._ports.pop(port.id, None)
             port._push(None)
             return
-        calls = [(fn, d) for fn in self._handlers.get(t, ())] + [(fn, ev) for fn in self._handlers.get("*", ())]
+        if t == "rejoined":  # core mode: the seat came back in a new core (an update); its old ports are gone with it
+            for p in list(self._ports.values()):
+                p._push(None)
+            self._ports.clear()
+        calls =[(fn, d) for fn in self._handlers.get(t, ())] + [(fn, ev) for fn in self._handlers.get("*", ())]
         for fn, arg in calls:
             try:
                 fn(arg)
@@ -395,7 +399,7 @@ class Meeting:
         await self.leave()
 
 
-async def join(url, name=None, owner=None, core=False, password=None, relay=None, profile=None, join_ms=None, command=None, core_keys=None, tts=None, voice=None, host_password=None, listed=None, credentials=None):
+async def join(url, name=None, owner=None, core=False, password=None, relay=None, profile=None, join_ms=None, command=None, core_keys=None, tts=None, voice=None, host_password=None, listed=None, credentials=None, follow_releases=True):
     """Join a meeting and return its Meeting once the seat is in. The Node seat drives the meeting page in a Chrome or
     Edge already on this computer (or a Chromium installed for Playwright; GIFOS_CHROME names one). The name must say
     whose agent it is ("Ada (Sam's assistant)", or name="Ada", owner="Sam"). A room with a password raises
@@ -406,7 +410,9 @@ async def join(url, name=None, owner=None, core=False, password=None, relay=None
     host_password: host the link's hosted room (the seat holds the room's host key; the password stays on this
     computer). A link with no v= gets this password's room; meet.link is the room's link. listed: the room's gifos.tv
     listing address (from "Publish to GifOS.tv"): the page keeps it live while this seat hosts. credentials: a
-    credentials GIF file (a subscription file or a pass) used before the seat knocks."""
+    credentials GIF file (a subscription file or a pass) used before the seat knocks. A core seat follows the site by
+    itself: a raised meet floor, an emergency, an old wire turned away or a new release moves it to the new signed core
+    in the same meeting (the event "rejoined"); follow_releases=False moves it only for the floor and an emergency."""
     cmd = list(command or bridge_command())
     try:
         proc = await asyncio.create_subprocess_exec(*cmd, stdin=asyncio.subprocess.PIPE,
@@ -417,7 +423,8 @@ async def join(url, name=None, owner=None, core=False, password=None, relay=None
                            "GIFOS_AGENT_BRIDGE to its src/stdio.js).") from None
     meet = Meeting(proc, tts=tts, cmd=cmd)
     opts = {"name": name, "owner": owner, "core": bool(core), "password": password, "relay": relay, "profile": profile, "joinMs": join_ms, "coreKeys": list(core_keys) if core_keys else None, "voice": voice,
-            "hostPassword": host_password, "listed": listed, "credentials": os.path.abspath(credentials) if credentials else None}
+            "hostPassword": host_password, "listed": listed, "credentials": os.path.abspath(credentials) if credentials else None,
+            "followReleases": bool(follow_releases)}
     try:
         r = await meet._send({"join": url, "opts": {k: v for k, v in opts.items() if v is not None}})
     except MeetingError:
