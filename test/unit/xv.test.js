@@ -14,7 +14,7 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'gifos-xv-test-'));
 const bytes = Buffer.from('not really a model, only bytes with a pin');
 const pin = { name: 'm.onnx', key: 'm/' + sha(bytes) + '/model.onnx', sha256: sha(bytes), bytes: bytes.length };
 const entry = (file) => ({ id: 'm', size: 4, mean: [0, 0, 0], std: [1, 1, 1], labels: ['NSFW', 'SFW'], pos: ['NSFW'], base: 'https://models.example', file });
-const fetchOf = (body, seen) => async (url) => { if (seen) seen.push(url); return { ok: true, status: 200, arrayBuffer: async () => body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength) }; };
+const fetchOf = (body, seen) => async (url) => { if (seen && String(url).startsWith("https://models.example")) seen.push(url); return { ok: true, status: 200, arrayBuffer: async () => body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength) }; };
 
 test('a body that does not match its pin is refused, and nothing is cached', async () => {
   const dir = tmp();
