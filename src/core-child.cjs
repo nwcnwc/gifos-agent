@@ -3,11 +3,15 @@
 // environment and no stdin/stdout of the parent. It is handed the core's files AFTER the SDK checked GifOS's signature
 // and every file's hash, runs the site's Node host from them (nothing is fetched for running here), and carries the
 // gifosAgent contract over the IPC channel as plain JSON:
-//   parent -> child  { t: 'start', url, files: { path: text }, cfg, storage }   { t: 'call', id, name, args }   { t: 'close' }
+//   parent -> child  { t: 'file', rel, text } (one per signed file, before start)   { t: 'start', url, origin, cfg, storage }
+//                    { t: 'call', id, name, args }   { t: 'close' }
 //   child -> parent  { t: 'ready' }  { t: 'ev', type, data }  { t: 'reply', id, r }  { t: 'store', k, v }  { t: 'log', a }
 //                    { t: 'fail', error }  { t: 'closed' }
 'use strict';
 const vm = require('vm');
+// The one variable the parent sets (transport-core.js SMALL BOARDS) was read by glibc as this process started: the core
+// sees an empty environment.
+delete process.env.MALLOC_ARENA_MAX;
 
 const send = (m) => { try { if (process.connected) process.send(m); } catch (e) {} };
 const plain = (x) => { try { return x === undefined ? undefined : JSON.parse(JSON.stringify(x)); } catch (e) { return undefined; } };
@@ -67,6 +71,38 @@ const BOOT = require('path').join(__dirname, 'core-worker.cjs');
 })();
 
 let m = null, closed = false;
+// The core's signed files, as the parent hands them over (each one checked against GifOS's signed list there). Kept only
+// until the site is loaded: the host keeps its own copy of what it runs, and a second one would sit here for the
+// seat's life (several MB on a 512 MB camera board).
+let coreFiles = Object.create(null), started = false;
+// THE ENCODED CAMERA. The parent reads the encoder (a pipe or a file: this process may do neither) and sends each access
+// unit as { t: 'au', b: base64, ms }; the source is the core's own (createMeeting camera({ codec: 'h264' })), and its
+// track is this seat's camera through the agent contract's video.out.open, so the room's camera rules hold for it as for
+// anyone's. A viewer's keyframe ask comes back to the parent as the event camera.keyframe.
+let cam = null;
+async function camOpen(args) {
+  if (!m || typeof m.camera !== 'function') return { ok: false, error: "This site's GifOS core has no H.264 camera." };
+  const a = m.agent();
+  if (!a) return { ok: false, error: 'The meeting has no agent API yet.' };
+  camClose();
+  let src;
+  try { src = m.camera({ codec: 'h264' }); } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
+  const r = await a.call('video.out.open', { track: src.track, blur: args && (args.blur === 0 || args.blur === 1 || args.blur === 2) ? args.blur : 0 });
+  if (!r || r.ok === false) { src.close(); return r || { ok: false, error: 'The camera could not start.' }; }
+  cam = { src, port: r.port };
+  src.onKeyframe((why) => send({ t: 'ev', type: 'camera.keyframe', data: { why: String(why || 'pli') } }));
+  return { ok: true, port: r.port, blur: r.blur };
+}
+function camClose() {
+  if (!cam) return;
+  const c = cam; cam = null;
+  try { const a = m && m.agent(); if (a) a.call('video.out.close', { port: c.port }).catch(() => {}); } catch (e) {}
+  c.src.close();
+}
+function camAu(msg) {
+  if (!cam || typeof msg.b !== 'string' || msg.b.length > 4 * 1024 * 1024) return;
+  cam.src.write(Buffer.from(msg.b, 'base64'), typeof msg.ms === 'number' ? msg.ms : undefined);
+}
 
 // The Node media plane's codecs, from the files the SDK resolved (the only folders this process may read), handed to
 // the host as gifos meet.js --core-media hands them: the host's require loads builtins only, so it cannot load them.
@@ -75,6 +111,9 @@ let m = null, closed = false;
 //   (the decoders), only when the site has a Node video port: camera, packing and forwarding of pictures.
 function nodeMedia(cfg, nm) {
   const media = { Opus: require(String(cfg.opus)) };
+  // an H.264 camera (join camera: 'h264'): the seat's links offer H.264, and the core's H.264 port carries the encoder's
+  // access units as they are (no codec runs here for it)
+  if (cfg.h264 && nm.h264) media.h264 = true;
   if (cfg.opusNative) { const file = String(cfg.opusNative); media.opusNative = () => require(file)(); }
   if (cfg.libav && nm.video) {
     armThreads(cfg.libav);
@@ -85,19 +124,21 @@ function nodeMedia(cfg, nm) {
 }
 
 async function start(msg) {
-  const files = msg.files || {};
+  if (started) return;
+  started = true;
   const cfg = msg.cfg || {};
-  const text = (rel) => { if (!Object.prototype.hasOwnProperty.call(files, rel)) throw new Error('The GifOS core asked for ' + rel + ', which GifOS did not sign.'); return files[rel]; };
+  const text = (rel) => { if (!coreFiles || !Object.prototype.hasOwnProperty.call(coreFiles, rel)) throw new Error('The GifOS core asked for ' + rel + ', which GifOS did not sign.'); return coreFiles[rel]; };
   const mod = { exports: {} };
   vm.runInThisContext('(function (exports, require, module, __filename, __dirname) {' + text('js/core/node.js') + '\n})', { filename: 'js/core/node.js' })(mod.exports, hostRequire, mod, 'js/core/node.js', undefined);
   const host = mod.exports;
   // the host's site loader reads the signed files only: a path GifOS did not sign answers 404
   const fetchSigned = async (url) => {
     const rel = new URL(url).pathname.replace(/^\/+/, '');
-    if (!Object.prototype.hasOwnProperty.call(files, rel)) return new Response('not signed', { status: 404 });
-    return new Response(files[rel], { status: 200 });
+    if (!coreFiles || !Object.prototype.hasOwnProperty.call(coreFiles, rel)) return new Response('not signed', { status: 404 });
+    return new Response(coreFiles[rel], { status: 200 });
   };
   const site = await host.loadSite(msg.origin, { fetch: fetchSigned });
+  coreFiles = null;   // the site holds what it runs
   const storage = Object.assign({}, msg.storage || {});
   const backing = new Proxy(storage, {
     set(t, k, v) { t[k] = v; send({ t: 'store', k: String(k), v: String(v) }); return true; },
@@ -112,6 +153,8 @@ async function start(msg) {
     media: webrtc && cfg.opus && site.files && site.files.nodeMedia ? nodeMedia(cfg, site.files.nodeMedia) : undefined,   // the Node media plane (a core that has one)
     log: cfg.log ? (lvl, ...a) => send({ t: 'log', a: [String(lvl)].concat(a.map((x) => String((x && x.stack) || x).slice(0, 2000))) }) : undefined,
     globals,
+    // the debug log's folder (the one folder this process may write), made only when a DEBUG seat asks for it
+    debugDisk: typeof cfg.debugDir === 'string' && cfg.debugDir ? () => host.debugDisk(cfg.debugDir, require('fs')) : undefined,
   });
   let hooked = false;
   const hook = () => {
@@ -133,7 +176,11 @@ async function call(msg) {
   const a = m.agent();
   if (!a) return send({ t: 'reply', id: msg.id, r: { ok: false, error: 'The meeting has no agent API yet.' } });
   let r;
-  try { r = await a.call(String(msg.name), msg.args || {}); } catch (e) { r = { ok: false, error: String((e && e.message) || e) }; }
+  const name = String(msg.name);
+  if (name === 'camera.open') r = await camOpen(msg.args || {});
+  else if (name === 'camera.close') { camClose(); r = { ok: true }; }
+  else if (name === 'camera.stats') r = cam ? { ok: true, stats: cam.src.stats() } : { ok: false, error: 'No camera is open.' };
+  else try { r = await a.call(name, msg.args || {}); } catch (e) { r = { ok: false, error: String((e && e.message) || e) }; }
   if (r && typeof r === 'object') { delete r.track; delete r.onFrame; }
   const p = plain(r);
   send({ t: 'reply', id: msg.id, r: p === undefined ? { ok: false, error: 'The meeting answered something that cannot be carried.' } : p });
@@ -142,6 +189,7 @@ async function call(msg) {
 async function close() {
   if (closed) return;
   closed = true;
+  camClose();
   try { if (m) await m.close(); } catch (e) {}
   send({ t: 'closed' });
   setTimeout(() => process.exit(0), 50);
@@ -149,8 +197,10 @@ async function close() {
 
 process.on('message', (msg) => {
   if (!msg || typeof msg !== 'object') return;
-  if (msg.t === 'start') start(msg).catch((e) => { send({ t: 'log', a: ['error', 'start', String((e && e.stack) || e).slice(0, 2000)] }); send({ t: 'fail', error: String((e && e.message) || e) }); setTimeout(() => process.exit(1), 50); });
+  if (msg.t === 'file') { if (!started && coreFiles && typeof msg.rel === 'string' && typeof msg.text === 'string') coreFiles[msg.rel] = msg.text; }
+  else if (msg.t === 'start') start(msg).catch((e) => { send({ t: 'log', a: ['error', 'start', String((e && e.stack) || e).slice(0, 2000)] }); send({ t: 'fail', error: String((e && e.message) || e) }); setTimeout(() => process.exit(1), 50); });
   else if (msg.t === 'call') call(msg);
+  else if (msg.t === 'au') camAu(msg);
   else if (msg.t === 'close') close();
 });
 process.on('disconnect', () => { close(); });

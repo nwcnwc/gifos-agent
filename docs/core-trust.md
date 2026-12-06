@@ -49,7 +49,7 @@ to the host's `Function` and from there to `process`. So the core runs in its ow
   started with `fork(..., { env: {}, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], serialization: 'json' })` and its own
   `execArgv` (not the parent's).
 
-- No file writes, no child processes, no native addons, no WASI, no inspector (Node's permission model refuses them
+- No file writes (one exception: the seat's debug log folder, `<profile>/debug-log` or the join's `debugLogDir`, the one folder the child may read and write; the core writes only `seg-<n>.ndjson` files there, through a door the child hands it, and a DEBUG seat keeps at most 10 MB in it), no child processes, no native addons, no WASI, no inspector (Node's permission model refuses them
   with `ERR_ACCESS_DENIED`). File reads only of the child script, the folder werift and its dependencies sit in (werift
   is required by its resolved path), opusscript's folder and, for a core with a Node video port, the VP8 build's
   folder (`@libav.js/variant-vp8-opus`) and `src/core-worker.cjs`.

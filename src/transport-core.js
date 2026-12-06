@@ -19,7 +19,7 @@ import path from 'node:path';
 import { fork } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { fetchSignedCore } from './core-trust.js';
+import { openSignedCore } from './core-trust.js';
 import { CORE_MODE, CORE_MODE_OFF } from './flags.js';
 
 const require = createRequire(import.meta.url);
@@ -60,9 +60,9 @@ function vp8() {
 // Does the signed core have a Node media plane with a video port (files.json "nodeMedia".host, .plane, .video)?
 // Every seat must carry media; without that plane a core join is refused (except cfg.noWebrtc, for tests). Only with
 // it is the VP8 build handed over, and only then may the child start a thread (the encoder's).
-function siteHasMediaPlane(texts) {
+function siteHasMediaPlane(filesJson) {
   try {
-    const nm = JSON.parse(texts['js/core/files.json']).nodeMedia;
+    const nm = JSON.parse(filesJson).nodeMedia;
     return !!(nm && nm.host && nm.plane && nm.video);
   } catch (e) { return false; }
 }
@@ -100,26 +100,44 @@ export async function coreTransport(url, cfg = {}) {
   if (!CORE_MODE) throw new Error(CORE_MODE_OFF);   // src/flags.js
   if (+process.versions.node.split('.')[0] < 22) throw new Error('Joining with { core: true } needs Node 22 or later (this is Node ' + process.versions.node + ').');
   const origin = new URL(url).origin;
-  const core = await fetchSignedCore(origin, { fetch: cfg.fetch, keys: cfg.coreKeys });
+  // The signed list now; the files one by one below, each checked and handed to the child as it arrives.
+  const core = await openSignedCore(origin, { fetch: cfg.fetch, keys: cfg.coreKeys });
+  const FILES_JSON = 'js/core/files.json';
+  const filesJson = core.paths.includes(FILES_JSON) ? await core.read(FILES_JSON) : null;
+  const plane = siteHasMediaPlane(filesJson);
   // Every seat carries media: refuse an older core with no Node media plane (host/plane/video) before forking.
   // Tests that pass noWebrtc skip this (their fake sites have no media duties).
-  if (!cfg.noWebrtc && !siteHasMediaPlane(core.texts)) throw new Error(NO_MEDIA_PLANE);
+  if (!cfg.noWebrtc && !plane) throw new Error(NO_MEDIA_PLANE);
   const store = profileStore(cfg.profile);
   // what the Playwright transport's start script sets in the page's storage
   if (cfg.name) { store.set('gifos_name', cfg.name); store.set('gifos_meet_bar', '0'); }
   if (cfg.relay) store.set('gifos_relay', cfg.relay);
   if (cfg.room && cfg.password) store.set('gifos_vpw_' + cfg.room, cfg.password);
+  // entries the page keeps on a device for a room (the host key of a hosted room): set on every start, as the page
+  // itself would have them after "Host a private meeting"
+  for (const k of Object.keys(cfg.store || {})) store.set(k, String(cfg.store[k]));
   const session = cfg.name ? { gifos_appear_ok: '1' } : {};
 
   const wr = cfg.noWebrtc ? null : werift();
   const op = wr ? opus() : null;   // media rides the peer links: no WebRTC, no media
-  const vp = op && siteHasMediaPlane(core.texts) ? vp8() : null;
+  const vp = op && plane ? vp8() : null;
+  // THE DEBUG LOG'S FOLDER (a seat with DEBUG on keeps a 10 MB rolling log there: js/meet-debuglog.js diskBackend). It is
+  // cfg.debugLogDir, else debug-log inside the profile folder; the one folder the core process may write. None (no profile, or
+  // a folder that cannot be made) = the log stays in the core's memory (4 MB ring).
+  let debugDir = null;
+  const wantDir = cfg.debugLogDir || (cfg.profile ? path.join(cfg.profile, 'debug-log') : null);
+  if (wantDir) { try { debugDir = path.resolve(wantDir); fs.mkdirSync(debugDir, { recursive: true }); } catch (e) { debugDir = null; } }
   const read = (root) => (wr && root.startsWith(wr.root + path.sep) ? [] : ['--allow-fs-read=' + root]);
   const child = fork(CHILD, [], {
     // a thread only for the VP8 encoder, and only through the child's boxed Worker (core-child.cjs THREADS)
-    execArgv: ['--permission', '--allow-fs-read=' + CHILD].concat(wr ? ['--allow-fs-read=' + wr.root] : [], op ? read(op.root) : [],
-      vp ? read(vp.root).concat(['--allow-fs-read=' + WORKER, '--allow-worker']) : [], ['--max-old-space-size=1024']),
-    env: {}, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], serialization: 'json',
+    execArgv: ['--permission', '--allow-fs-read=' + CHILD].concat(debugDir ? ['--allow-fs-read=' + debugDir, '--allow-fs-write=' + debugDir] : [], wr ? ['--allow-fs-read=' + wr.root] : [], op ? read(op.root) : [],
+      vp ? read(vp.root).concat(['--allow-fs-read=' + WORKER, '--allow-worker']) : [], ['--max-old-space-size=1024', '--max-semi-space-size=2']),
+    // SMALL BOARDS (a 512 MB camera). The media plane makes short-lived garbage at a steady rate (RTP packets, frames), and
+    // V8 grows its young generation for that to 16 MB semi-spaces that stay resident; 2 MB holds it at no CPU cost we
+    // could measure. glibc gives every thread that allocates an arena of its own (the encoder thread, the thread pool);
+    // two are plenty. Together: a camera with 3 viewers 174 -> 139 MB (NODEMEM 12-05). core-child.cjs removes the variable
+    // before the core runs, so the core still sees an empty environment.
+    env: { MALLOC_ARENA_MAX: '2' }, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], serialization: 'json',
   });
   const childLog = (d) => { if (cfg.log) cfg.log('child', String(d).slice(0, 4000)); };
   child.stdout.on('data', childLog);
@@ -147,7 +165,20 @@ export async function coreTransport(url, cfg = {}) {
   });
   // meshC: room shape (2..5). createMeeting opts.globals GIFOS_SCALE.C; only with DEBUG=on in the link (gifos-net.js).
   const meshC = Number.isInteger(+cfg.meshC) && +cfg.meshC >= 2 && +cfg.meshC <= 5 ? +cfg.meshC : 0;
-  child.send({ t: 'start', url, origin: core.origin, files: core.texts, storage: store.data, cfg: { session, log: !!cfg.log, noWebrtc: !wr, werift: wr ? wr.main : null, opus: op ? op.main : null, opusNative: op ? op.native : null, libav: vp ? vp.main : null, meshC: meshC || undefined } });
+  // THE CORE, FILE BY FILE. Each signed file is fetched, checked against the signed list and handed to the child, a
+  // few at a time; the child runs nothing before 'start', which goes only once every file passed. This process never
+  // holds the whole core (~5 M characters) or one message carrying all of it: it is an agent's long-lived parent (a camera
+  // board's daemon), and what it allocates at the start stays in its footprint.
+  const sendNow = (m) => new Promise((res, rej) => { try { child.send(m, (e) => (e ? rej(e) : res())); } catch (e) { rej(e); } });
+  try {
+    if (filesJson !== null) await sendNow({ t: 'file', rel: FILES_JSON, text: filesJson });
+    const todo = core.paths.filter((p) => p !== FILES_JSON);
+    await Promise.all(Array.from({ length: 3 }, async () => { while (todo.length) { const rel = todo.shift(); await sendNow({ t: 'file', rel, text: await core.read(rel) }); } }));
+  } catch (e) {
+    try { child.kill(); } catch (e2) {}
+    throw e;
+  }
+  child.send({ t: 'start', url, origin: core.origin, storage: store.data, cfg: { session, debugDir, log: !!cfg.log, noWebrtc: !wr, h264: cfg.camera === 'h264', werift: wr ? wr.main : null, opus: op ? op.main : null, opusNative: op ? op.native : null, libav: vp ? vp.main : null, meshC: meshC || undefined } });
 
   return {
     kind: 'core',
@@ -160,6 +191,11 @@ export async function coreTransport(url, cfg = {}) {
       if (!readyAt && !failed && !exited) await new Promise((res) => { const t = setTimeout(res, lim); readyWait.add(() => { clearTimeout(t); res(); }); });
       if (readyAt) return;
       throw new Error(failed || 'The meeting core did not start its agent API in ' + Math.round(lim / 1000) + ' s.');
+    },
+    // the H.264 camera's access units: fire and forget (one per picture), no answer
+    writeAu(au, ms) {
+      if (closed || exited) return false;
+      try { child.send({ t: 'au', b: Buffer.from(au.buffer ? new Uint8Array(au.buffer, au.byteOffset, au.byteLength) : au).toString('base64'), ms: typeof ms === 'number' ? ms : Date.now() }); return true; } catch (e) { return false; }
     },
     call(name, args) {
       if (closed || exited) return Promise.resolve({ ok: false, error: 'This meeting is closed.' });

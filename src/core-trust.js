@@ -49,6 +49,18 @@ function verifyList(doc, keys) {
 // Fetch the signed list and every file it names from the meeting's origin; check the signature and each file's hash.
 // -> { build, origin, texts: { <path>: text } }, or throws one plain sentence. Nothing here runs any of it.
 export async function fetchSignedCore(origin, opts = {}) {
+  const core = await openSignedCore(origin, opts);
+  const texts = {};
+  const todo = core.paths.slice();
+  await Promise.all(Array.from({ length: 6 }, async () => { while (todo.length) { const rel = todo.shift(); texts[rel] = await core.read(rel); } }));
+  return { build: core.build, origin: core.origin, texts };
+}
+
+// The signed list alone, checked: -> { build, origin, paths, read(rel) -> Promise<text> }. read fetches one listed file
+// and checks its hash (it throws the same sentences fetchSignedCore does). Core mode reads the files one at a time and
+// hands each to the core's process as it goes, so this process never holds the whole core (several MB of text, and its
+// copies on the way to the child) for the agent's life.
+export async function openSignedCore(origin, opts = {}) {
   const fetchFn = opts.fetch || globalThis.fetch;
   const keys = opts.keys && opts.keys.length ? opts.keys : GIFOS_CORE_KEYS;
   const base = new URL('/', origin).href;
@@ -78,17 +90,13 @@ export async function fetchSignedCore(origin, opts = {}) {
   if (!list) throw new Error(NOT_SIGNED);
   if (buildBefore(list.build, MIN_CORE_BUILD)) throw new Error('This site serves an old GifOS core (' + list.build + '); this agent runs ' + MIN_CORE_BUILD + ' or later. Join without { core: true }, or use a newer meeting site.');
   if (!list.files['js/core/node.js']) throw new Error(NOT_SIGNED);
-  const texts = {};
-  const todo = Object.keys(list.files);
-  await Promise.all(Array.from({ length: 6 }, async () => {
-    while (todo.length) {
-      const rel = todo.shift();
-      const r = await get(rel);
-      if (r.status) throw new Error('This site\'s GifOS core is missing a signed file (' + rel + ' answered ' + r.status + '), so it will not run.');
-      const h = crypto.createHash('sha256').update(r.bytes).digest('hex');
-      if (h !== list.files[rel]) throw new Error('This site\'s GifOS core was changed after GifOS signed it (' + rel + '), so it will not run on this computer.');
-      texts[rel] = r.text;
-    }
-  }));
-  return { build: list.build, origin: base, texts };
+  const read = async (rel) => {
+    if (!Object.prototype.hasOwnProperty.call(list.files, rel)) throw new Error(NOT_SIGNED);
+    const r = await get(rel);
+    if (r.status) throw new Error('This site\'s GifOS core is missing a signed file (' + rel + ' answered ' + r.status + '), so it will not run.');
+    const h = crypto.createHash('sha256').update(r.bytes).digest('hex');
+    if (h !== list.files[rel]) throw new Error('This site\'s GifOS core was changed after GifOS signed it (' + rel + '), so it will not run on this computer.');
+    return r.text;
+  };
+  return { build: list.build, origin: base, paths: Object.keys(list.files), read };
 }
