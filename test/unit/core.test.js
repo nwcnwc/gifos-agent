@@ -66,3 +66,83 @@ test('core transport: a site without the core says so', gate, async () => {
   const fetch = fakeFetch({});
   await assert.rejects(coreTransport('https://old.example.test/meet#room=abc', { name: 'A (B’s assistant)', fetch, coreKeys: [KEY.pub] }), /no GifOS core for agents/);
 });
+
+// THE SEAT FOLLOWS THE SITE: the core asks its host for one reload (js/core/node.js RELOAD, opts.onReload). For an update
+// the transport starts a new core process on the same profile and session and the Meeting hears 'rejoined'; sent to the
+// door, the seat ends with 'left' { reason }.
+const RELOAD_HOST = `
+let n = 0;
+module.exports = {
+  async loadSite(origin, o) { const r = await o.fetch(origin + '/js/core/files.json'); return { id: 'fake', files: await r.json() }; },
+  createMeeting(opts) {
+    const handlers = new Set();
+    n++;
+    opts.session.boots = String((+opts.session.boots || 0) + 1);
+    const agent = {
+      version: 1,
+      on(t, f) { handlers.add(f); },
+      async call(name, args) {
+        if (name === 'state') return { ok: true, state: { joined: true, release: opts.release, boots: opts.session.boots, follow: opts.followReleases } };
+        if (name === 'reload-me') { setTimeout(() => opts.onReload({ reason: args.reason, latest: args.latest, url: opts.url }), 20); return { ok: true }; }
+        if (name === 'leave') return { ok: true };
+        return { ok: false, error: 'No such action: ' + name + '.' };
+      },
+    };
+    return { agent: () => agent, async close() {} };
+  },
+};`;
+
+test('core transport: an update reload starts the signed core again, same session, and says rejoined', gate, async () => {
+  const fetch = fakeFetch(signSite({ 'js/core/node.js': RELOAD_HOST, 'js/core/files.json': '{"core":[]}' }, KEY, { build: '0.9.28.5' }));
+  const t = await coreTransport('https://example.test/run.html#room=abc&agent=1', { name: 'Ada (Sam’s assistant)', fetch, coreKeys: [KEY.pub], noWebrtc: true });
+  const meet = new Meeting(t);
+  await t.ready(2000);
+  const st0 = await meet.state();
+  assert.equal(st0.release, '0.9.28.5', 'the seat is told which release its core is');
+  assert.equal(st0.follow, true, 'a seat follows releases by default');
+  const pid0 = t.pid;
+  const rejoined = new Promise((res) => meet.on('rejoined', res));
+  let left = null; meet.on('left', (d) => { left = d; });
+  await meet.call('reload-me', { reason: 'update', latest: '0.9.29' });
+  const r = await rejoined;
+  assert.deepEqual(r, { reason: 'update', from: '0.9.28.5', to: '0.9.28.5' });
+  assert.notEqual(t.pid, pid0, 'a new core process');
+  const st1 = await meet.state();
+  assert.equal(st1.boots, '2', 'the session (sessionStorage) came across the reload');
+  assert.equal(left, null, 'an update is not a leave');
+  await meet.leave();
+});
+
+test('core transport: sent to the door, the seat ends with left and its reason', gate, async () => {
+  const fetch = fakeFetch(signSite({ 'js/core/node.js': RELOAD_HOST, 'js/core/files.json': '{"core":[]}' }, KEY));
+  const t = await coreTransport('https://example.test/run.html#room=abc&agent=1', { name: 'Ada (Sam’s assistant)', fetch, coreKeys: [KEY.pub], noWebrtc: true, followReleases: false });
+  const meet = new Meeting(t);
+  await t.ready(2000);
+  assert.equal((await meet.state()).follow, false);
+  const left = new Promise((res) => meet.on('left', res));
+  await meet.call('reload-me', { reason: 'password-changed' });
+  const d = await left;
+  assert.equal(d.reason, 'password-changed');
+  assert.equal(meet.closed, true);
+  await assert.rejects(meet.state(), /closed/);
+});
+
+test('core transport: too old for the relay restarts too; a restart loop ends the seat', gate, async () => {
+  const fetch = fakeFetch(signSite({ 'js/core/node.js': RELOAD_HOST, 'js/core/files.json': '{"core":[]}' }, KEY));
+  const t = await coreTransport('https://example.test/run.html#room=abc&agent=1', { name: 'Ada (Sam’s assistant)', fetch, coreKeys: [KEY.pub], noWebrtc: true });
+  const meet = new Meeting(t);
+  await t.ready(2000);
+  const reasons = [];
+  meet.on('rejoined', (d) => reasons.push(d.reason));
+  const left = new Promise((res) => meet.on('left', res));
+  for (let i = 0; i < 5; i++) {
+    const back = new Promise((res) => { const off = meet.on('rejoined', () => { off(); res(); }); });
+    await meet.call('reload-me', { reason: 'too-old' });
+    await back;
+  }
+  assert.deepEqual(reasons, ['too-old', 'too-old', 'too-old', 'too-old', 'too-old']);
+  assert.equal((await meet.state()).boots, '6');
+  await meet.call('reload-me', { reason: 'too-old' });
+  const d = await left;
+  assert.equal(d.why, 'restart-loop', 'the sixth restart in ten minutes ends the seat');
+});

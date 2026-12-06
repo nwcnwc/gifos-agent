@@ -74,6 +74,9 @@ export class Meeting {
     const port = ev.data && ev.data.port && this.ports.get(ev.data.port);
     if (port && (ev.type === 'audio.in.frame' || ev.type === 'video.in.frame')) { port.q.push(port.map(ev.data)); return; }
     if (port && ev.type === 'port.closed') { port.q.end(); this.ports.delete(ev.data.port); return; }
+    // the seat came back in a new core (core mode: an update, a freeze resume): the old seat's ports are gone with it,
+    // and nothing it had on (a camera, a voice) comes back by itself. Open them again on this event if you want them.
+    if (ev.type === 'rejoined') { for (const p of this.ports.values()) p.q.end(); this.ports.clear(); }
     for (const fn of this.handlers.get(ev.type) || []) { try { fn(ev.data); } catch (e) { /* a handler's fault is its own */ } }
     for (const fn of this.handlers.get('*') || []) { try { fn(ev); } catch (e) {} }
     if (ev.type === 'line') for (const q of this.queues) if (lineMatches(ev.data, q.filter)) q.push(ev.data);

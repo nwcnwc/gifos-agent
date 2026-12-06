@@ -7,6 +7,9 @@
 //                    { t: 'call', id, name, args }   { t: 'close' }
 //   child -> parent  { t: 'ready' }  { t: 'ev', type, data }  { t: 'reply', id, r }  { t: 'store', k, v }  { t: 'log', a }
 //                    { t: 'fail', error }  { t: 'closed' }
+//                    { t: 'reload', info: { reason, url, latest? }, session }   the core asked for its one reload (js/core/node.js
+//                    RELOAD): its participant left with the reload mark and stopped; the parent starts the seat again (an
+//                    update, a freeze resume, too old for the relay) or ends it (the door). session: the tab's sessionStorage.
 'use strict';
 const vm = require('vm');
 // The one variable the parent sets (transport-core.js SMALL BOARDS) was read by glibc as this process started: the core
@@ -180,8 +183,13 @@ async function start(msg) {
   // GIFOS_SCALE before the core runs: same C as every other seat (deriveMeet folds it into the sid; gifos-net.js).
   const meshC = Number.isInteger(+cfg.meshC) && +cfg.meshC >= 2 && +cfg.meshC <= 5 ? +cfg.meshC : 0;
   const globals = meshC ? { GIFOS_SCALE: { C: meshC } } : undefined;
+  const session = Object.assign({}, cfg.session || {});
   m = host.createMeeting({
-    url: msg.url, site, webrtc, storage: backing, session: cfg.session || {},
+    url: msg.url, site, webrtc, storage: backing, session,
+    // the signed core's build: the release this seat runs (the core's update rule compares the site's floor with it)
+    release: typeof cfg.release === 'string' ? cfg.release : undefined,
+    followReleases: cfg.followReleases !== false,
+    onReload: (info) => { camClose(); send({ t: 'reload', info: plain(info) || {}, session: plain(session) || {} }); },
     media: webrtc && cfg.opus && site.files && site.files.nodeMedia ? nodeMedia(cfg, site.files.nodeMedia) : undefined,   // the Node media plane (a core that has one)
     log: cfg.log ? (lvl, ...a) => send({ t: 'log', a: [String(lvl)].concat(a.map((x) => String((x && x.stack) || x).slice(0, 2000))) }) : undefined,
     globals,

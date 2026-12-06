@@ -130,7 +130,15 @@ for (;;) for (const file of ['reel1.webm', 'reel2.webm']) {
 `({ wav })`, for example from `espeak-ng -w`). Without one, `say` rejects with "No voice": answer in chat instead.
 
 A seat held for hours must follow the site: after a GifOS release raises the meet floor or changes the link
-grammar, an old page sits in a room fresh pages never reach. `watchSite(site, onUpdate, { everyMs })` reads the
+grammar, an old page sits in a room fresh pages never reach. A core seat (`core: true`) follows by itself: the
+meeting's own update rule moves it when the meet floor rises, an emergency release is out, the relay turns its old
+version away, or a new release is live. The seat fetches the new signed core and comes back in the same meeting; the
+Meeting emits `rejoined` ({ reason, from, to }), its open ports end (open the camera or audio again if you want them;
+nothing comes back on by itself), and `joined` follows. `followReleases: false` moves it only for the meet floor and an
+emergency. A seat sent to the door (the host changed the password, or banned it) emits `left` ({ reason:
+'password-changed' }) and ends: join again with the new password.
+
+A browser seat's page moves itself for the meet floor and an emergency. To follow every release, `watchSite(site, onUpdate, { everyMs })` reads the
 site's `/version.json` once a minute and calls `onUpdate({ from, to, floor })` on each new live release: leave and
 join again so the page loads the new one. If you run two agents in one room, move them one at a time.
 

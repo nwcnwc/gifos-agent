@@ -71,6 +71,10 @@ function seated(meet, ms) {
 // listed: the room's gifos.tv listing (the address "Publish to GifOS.tv" gave). The page then keeps the listing live
 // while this seat hosts the room: its on-air note, a keep-alive every few minutes, its off-air note when it leaves.
 // credentials: a credentials GIF (a subscription file or a pass; a path or the bytes), used before the seat knocks.
+// A core seat follows the site by itself (no watchSite needed): when the meet floor rises, an emergency release is out,
+// the relay turns its wire away, or a new release is live, the core's own update rule moves it; the seat comes back in
+// the same meeting on the new signed core and the Meeting emits 'rejoined' { reason, from, to }. followReleases: false
+// moves it only for the floor and an emergency. Sent to the door (a password change, a ban), it emits 'left' { reason }.
 export async function join(url, opts = {}) {
   if (opts.core && !CORE_MODE) throw new Error(CORE_MODE_OFF);
   const name = agentName(opts.name, opts.owner);
@@ -134,7 +138,7 @@ async function lockRoom(meet, pw, ms = 30000) {
 
 async function joinCore(url, name, profile, opts) {
   const tts = opts.tts || (opts.voice === false ? null : await kokoroTts(opts.kokoro || {}));   // the voice first: the seat speaks through the core's media plane
-  const transport = await coreTransport(agentUrl(url), { name, relay: opts.relay, room: roomOf(url), password: opts.password, profile, coreKeys: opts.coreKeys, log: opts.log, meshC: opts.meshC, store: opts.store, camera: opts.camera, debugLogDir: opts.debugLogDir, xv: opts.xv, xvOptions: opts.xvOptions });
+  const transport = await coreTransport(agentUrl(url), { name, relay: opts.relay, room: roomOf(url), password: opts.password, profile, coreKeys: opts.coreKeys, log: opts.log, meshC: opts.meshC, store: opts.store, camera: opts.camera, debugLogDir: opts.debugLogDir, followReleases: opts.followReleases, xv: opts.xv, xvOptions: opts.xvOptions });
   const meet = new Meeting(transport, { tts });
   meet.core = true;
   meet.link = url;

@@ -7,6 +7,8 @@ export const PROTOCOL = 1;
 export const EVENTS = [
   'joined', 'progress', 'password', 'people', 'speaking', 'line', 'stage', 'agenda',
   'hand', 'video', 'app', 'host', 'left', 'mode',
+  // core mode: the seat came back in a new core process (an update, a freeze resume): { reason, from, to }
+  'rejoined',
   // port traffic
   'say.done', 'audio.in.frame', 'video.in.frame', 'port.closed',
 ];

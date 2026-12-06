@@ -20,7 +20,7 @@ import { fork } from 'node:child_process';
 import { xvRunner } from './xv.js';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { openSignedCore } from './core-trust.js';
+import { openSignedCore, buildBefore } from './core-trust.js';
 import { CORE_MODE, CORE_MODE_OFF } from './flags.js';
 
 const require = createRequire(import.meta.url);
@@ -94,23 +94,27 @@ function profileStore(dir) {
   };
 }
 
-// coreTransport(url, cfg): cfg = { name, relay?, room?, password?, profile?, coreKeys?, fetch?, log?, xv?, xvOptions? }
+// coreTransport(url, cfg): cfg = { name, relay?, room?, password?, profile?, coreKeys?, fetch?, log?, followReleases?, xv?, xvOptions? }
 // xv: false runs no explicit-content check model (the seat then cannot check: the core holds its picture wherever a
 // check is required); xvOptions: the model runner's options (src/xv.js: cacheDir, runtime).
 // coreKeys: public keys (base64) to trust in place of GifOS's pinned key, for a core you built and signed yourself.
 // It is the operator's choice, never something a meeting link can set.
+//
+// THE SEAT FOLLOWS THE SITE (no opt-in). The core decides every move a page makes (js/gifos-update.js in the core: the
+// meet floor, an emergency release, the relay turning an old wire away, the update bar's Update, a freeze resume) and asks
+// its host for one reload. Here a reload is a new core process: the signed core is fetched again (the live release's own
+// folder first, /versions/<x>/, then the site root), checked, and the seat comes back in the same meeting with the same
+// profile and session (the room holds it by its reload mark). The operator sees 'rejoined' { reason, from, to } (the core
+// builds); its open ports end (a camera never comes back by itself), and a 'joined' follows. followReleases: false keeps a
+// seat on its release until the floor or an emergency moves it (the update bar's Update is then the operator's).
+// THE DOOR. A seat sent to the door (the host changed the password, banned it, or it opened a hosted room) is out of the
+// meeting: 'left' { reason } fires, and the seat ends. With a new password the operator joins again.
+const RESTARTS = new Set(['update', 'resume', 'too-old']);
+const RESTART_MAX = 5, RESTART_WINDOW_MS = 10 * 60 * 1000;   // more restarts than this in the window: the seat stops (a loop)
 export async function coreTransport(url, cfg = {}) {
   if (!CORE_MODE) throw new Error(CORE_MODE_OFF);   // src/flags.js
   if (+process.versions.node.split('.')[0] < 22) throw new Error('Joining with { core: true } needs Node 22 or later (this is Node ' + process.versions.node + ').');
   const origin = new URL(url).origin;
-  // The signed list now; the files one by one below, each checked and handed to the child as it arrives.
-  const core = await openSignedCore(origin, { fetch: cfg.fetch, keys: cfg.coreKeys });
-  const FILES_JSON = 'js/core/files.json';
-  const filesJson = core.paths.includes(FILES_JSON) ? await core.read(FILES_JSON) : null;
-  const plane = siteHasMediaPlane(filesJson);
-  // Every seat carries media: refuse an older core with no Node media plane (host/plane/video) before forking.
-  // Tests that pass noWebrtc skip this (their fake sites have no media duties).
-  if (!cfg.noWebrtc && !plane) throw new Error(NO_MEDIA_PLANE);
   const store = profileStore(cfg.profile);
   // what the Playwright transport's start script sets in the page's storage
   if (cfg.name) { store.set('gifos_name', cfg.name); store.set('gifos_meet_bar', '0'); }
@@ -119,11 +123,11 @@ export async function coreTransport(url, cfg = {}) {
   // entries the page keeps on a device for a room (the host key of a hosted room): set on every start, as the page
   // itself would have them after "Host a private meeting"
   for (const k of Object.keys(cfg.store || {})) store.set(k, String(cfg.store[k]));
-  const session = cfg.name ? { gifos_appear_ok: '1' } : {};
+  // the tab's sessionStorage: kept across the seat's reloads (its peer id, the update's resume note), as a tab keeps it
+  let session = cfg.name ? { gifos_appear_ok: '1' } : {};
 
   const wr = cfg.noWebrtc ? null : werift();
   const op = wr ? opus() : null;   // media rides the peer links: no WebRTC, no media
-  const vp = op && plane ? vp8() : null;
   // THE DEBUG LOG'S FOLDER (a seat with DEBUG on keeps a 10 MB rolling log there: js/meet-debuglog.js diskBackend). It is
   // cfg.debugLogDir, else debug-log inside the profile folder; the one folder the core process may write. None (no profile, or
   // a folder that cannot be made) = the log stays in the core's memory (4 MB ring).
@@ -131,36 +135,20 @@ export async function coreTransport(url, cfg = {}) {
   const wantDir = cfg.debugLogDir || (cfg.profile ? path.join(cfg.profile, 'debug-log') : null);
   if (wantDir) { try { debugDir = path.resolve(wantDir); fs.mkdirSync(debugDir, { recursive: true }); } catch (e) { debugDir = null; } }
   const read = (root) => (wr && root.startsWith(wr.root + path.sep) ? [] : ['--allow-fs-read=' + root]);
-  const child = fork(CHILD, [], {
-    // a thread only for the VP8 encoder, and only through the child's boxed Worker (core-child.cjs THREADS)
-    execArgv: ['--permission', '--allow-fs-read=' + CHILD].concat(debugDir ? ['--allow-fs-read=' + debugDir, '--allow-fs-write=' + debugDir] : [], wr ? ['--allow-fs-read=' + wr.root] : [], op ? read(op.root) : [],
-      vp ? read(vp.root).concat(['--allow-fs-read=' + WORKER, '--allow-worker']) : [], ['--max-old-space-size=1024', '--max-semi-space-size=2']),
-    // SMALL BOARDS (a 512 MB camera). The media plane makes short-lived garbage at a steady rate (RTP packets, frames), and
-    // V8 grows its young generation for that to 16 MB semi-spaces that stay resident; 2 MB holds it at no CPU cost we
-    // could measure. glibc gives every thread that allocates an arena of its own (the encoder thread, the thread pool);
-    // two are plenty. Together: a camera with 3 viewers 174 -> 139 MB (NODEMEM 12-05). core-child.cjs removes the variable
-    // before the core runs, so the core still sees an empty environment.
-    env: { MALLOC_ARENA_MAX: '2' }, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], serialization: 'json',
-  });
+  // meshC: room shape (2..5). createMeeting opts.globals GIFOS_SCALE.C; only with DEBUG=on in the link (gifos-net.js).
+  const meshC = Number.isInteger(+cfg.meshC) && +cfg.meshC >= 2 && +cfg.meshC <= 5 ? +cfg.meshC : 0;
   const childLog = (d) => { if (cfg.log) cfg.log('child', String(d).slice(0, 4000)); };
-  child.stdout.on('data', childLog);
-  child.stderr.on('data', childLog);
-
-  let onEv = null, readyAt = 0, failed = '', closed = false, exited = false;
-  const early = [], waiting = new Map(), readyWait = new Set();
-  let nextId = 0;
-  const push = (ev) => { if (onEv) onEv(ev); else early.push(ev); };
-  const settleAll = (why) => { for (const res of waiting.values()) res({ ok: false, error: why }); waiting.clear(); for (const f of readyWait) f(); readyWait.clear(); };
   // THE EXPLICIT-CONTENT CHECK'S MODEL RUNNER (src/xv.js), here in the SDK process for the core's own process to reach
-  // (core-child.cjs xvRunnerProxy). cfg.xv === false: none, and the seat cannot check (the core then holds its picture
-  // wherever a check is required). cfg.xvOptions: the runner's options (cacheDir, runtime; tests: test).
+  // (core-child.cjs xvRunnerProxy). One per seat: it outlives a core reload, so the next core process finds its models
+  // loaded. cfg.xv === false: none, and the seat cannot check (the core then holds its picture wherever a check is
+  // required). cfg.xvOptions: the runner's options (cacheDir, runtime; tests: test).
   let xv = null;
   if (cfg.xv !== false && wr) {
     try { xv = xvRunner(Object.assign({ cacheDir: cfg.profile ? path.join(cfg.profile, 'xv-cache') : undefined, log: cfg.log ? (l) => cfg.log('xv', l) : undefined }, cfg.xvOptions || {})); }
     catch (e) { xv = null; if (cfg.log) cfg.log('xv', 'the explicit-content check cannot run here: ' + String((e && e.message) || e)); }
   }
-  async function xvServe(msg) {
-    const reply = (m) => { try { if (!exited) child.send(Object.assign({ t: 'xvr', id: msg.id }, m)); } catch (e) {} };
+  async function xvServe(child, msg) {
+    const reply = (m) => { try { if (child.connected) child.send(Object.assign({ t: 'xvr', id: msg.id }, m)); } catch (e) {} };
     try {
       if (!xv) throw new Error('this device cannot run the video check (no model runner)');
       const a = msg.a || {};
@@ -171,66 +159,165 @@ export async function coreTransport(url, cfg = {}) {
       else throw new Error('unknown check request');
     } catch (e) { reply({ e: String((e && e.message) || e) }); }
   }
-  child.on('message', (msg) => {
-    if (!msg || typeof msg !== 'object' || typeof msg.t !== 'string') return;
-    if (msg.t === 'xv') { xvServe(msg); return; }
-    if (msg.t === 'ev' && typeof msg.type === 'string') push({ type: msg.type, data: msg.data });
-    else if (msg.t === 'reply') { const res = waiting.get(msg.id); if (res) { waiting.delete(msg.id); res(msg.r && typeof msg.r === 'object' ? msg.r : { ok: false, error: 'The meeting answered something that cannot be carried.' }); } }
-    else if (msg.t === 'store') store.apply(msg.k, msg.v);
-    else if (msg.t === 'ready') { readyAt = Date.now(); for (const f of readyWait) f(); readyWait.clear(); }
-    else if (msg.t === 'fail') { failed = String(msg.error || 'The meeting core stopped.').slice(0, 500); settleAll(failed); }
-    else if (msg.t === 'log' && Array.isArray(msg.a) && cfg.log) cfg.log(...msg.a.map((x) => String(x)));
-  });
-  child.on('exit', () => {
-    exited = true;
-    if (xv) xv.unload().catch(() => {});
-    store.flush();
-    settleAll('The meeting core stopped.');
-    if (!closed) { closed = true; push({ type: 'left', data: { reason: 'manual', why: failed ? 'core-failed' : 'core-exited' } }); }
-  });
-  // meshC: room shape (2..5). createMeeting opts.globals GIFOS_SCALE.C; only with DEBUG=on in the link (gifos-net.js).
-  const meshC = Number.isInteger(+cfg.meshC) && +cfg.meshC >= 2 && +cfg.meshC <= 5 ? +cfg.meshC : 0;
-  // THE CORE, FILE BY FILE. Each signed file is fetched, checked against the signed list and handed to the child, a
-  // few at a time; the child runs nothing before 'start', which goes only once every file passed. This process never
-  // holds the whole core (~5 M characters) or one message carrying all of it: it is an agent's long-lived parent (a camera
-  // board's daemon), and what it allocates at the start stays in its footprint.
-  const sendNow = (m) => new Promise((res, rej) => { try { child.send(m, (e) => (e ? rej(e) : res())); } catch (e) { rej(e); } });
-  try {
-    if (filesJson !== null) await sendNow({ t: 'file', rel: FILES_JSON, text: filesJson });
-    const todo = core.paths.filter((p) => p !== FILES_JSON);
-    await Promise.all(Array.from({ length: 3 }, async () => { while (todo.length) { const rel = todo.shift(); await sendNow({ t: 'file', rel, text: await core.read(rel) }); } }));
-  } catch (e) {
-    try { child.kill(); } catch (e2) {}
-    throw e;
+
+  let onEv = null, readyAt = 0, failed = '', closed = false, exited = false, leftSent = false;
+  let cur = null, restarting = null;
+  const restarts = [];
+  const early = [], waiting = new Map(), readyWait = new Set();
+  let nextId = 0;
+  const push = (ev) => {
+    if (ev.type === 'left') { if (leftSent) return; leftSent = true; }
+    if (onEv) onEv(ev); else early.push(ev);
+  };
+  const settleAll = (why) => { for (const res of waiting.values()) res({ ok: false, error: why }); waiting.clear(); for (const f of readyWait) f(); readyWait.clear(); };
+  const sendNow = (child, m) => new Promise((res, rej) => { try { child.send(m, (e) => (e ? rej(e) : res())); } catch (e) { rej(e); } });
+
+  // THE SIGNED CORE, from the release's own folder when one is named (an update), else the site root.
+  async function signedCore(release) {
+    if (release && /^\d+(\.\d+){1,3}$/.test(String(release))) {
+      try {
+        const c = await openSignedCore(origin, { path: '/versions/' + release + '/', fetch: cfg.fetch, keys: cfg.coreKeys, sigOnly: true });
+        if (!buildBefore(c.build, release)) return c;
+      } catch (e) { /* that folder has no signed core here: the root */ }
+    }
+    return openSignedCore(origin, { fetch: cfg.fetch, keys: cfg.coreKeys });
   }
-  child.send({ t: 'start', url, origin: core.origin, storage: store.data, cfg: { session, debugDir, log: !!cfg.log, noWebrtc: !wr, h264: cfg.camera === 'h264', werift: wr ? wr.main : null, opus: op ? op.main : null, opusNative: op ? op.native : null, libav: vp ? vp.main : null, meshC: meshC || undefined, xv: !!xv, xvH264: !!(xv && xv.decodeH264) } });
+
+  // ONE CORE PROCESS: fetch and check the signed core, start it, hand it the files one by one. -> { child, build }
+  async function boot(release) {
+    // The signed list now; the files one by one below, each checked and handed to the child as it arrives.
+    const core = await signedCore(release);
+    const FILES_JSON = 'js/core/files.json';
+    const filesJson = core.paths.includes(FILES_JSON) ? await core.read(FILES_JSON) : null;
+    const plane = siteHasMediaPlane(filesJson);
+    // Every seat carries media: refuse an older core with no Node media plane (host/plane/video) before forking.
+    // Tests that pass noWebrtc skip this (their fake sites have no media duties).
+    if (!cfg.noWebrtc && !plane) throw new Error(NO_MEDIA_PLANE);
+    const vp = op && plane ? vp8() : null;
+    const child = fork(CHILD, [], {
+      // a thread only for the VP8 encoder, and only through the child's boxed Worker (core-child.cjs THREADS)
+      execArgv: ['--permission', '--allow-fs-read=' + CHILD].concat(debugDir ? ['--allow-fs-read=' + debugDir, '--allow-fs-write=' + debugDir] : [], wr ? ['--allow-fs-read=' + wr.root] : [], op ? read(op.root) : [],
+        vp ? read(vp.root).concat(['--allow-fs-read=' + WORKER, '--allow-worker']) : [], ['--max-old-space-size=1024', '--max-semi-space-size=2']),
+      // SMALL BOARDS (a 512 MB camera). The media plane makes short-lived garbage at a steady rate (RTP packets, frames), and
+      // V8 grows its young generation for that to 16 MB semi-spaces that stay resident; 2 MB holds it at no CPU cost we
+      // could measure. glibc gives every thread that allocates an arena of its own (the encoder thread, the thread pool);
+      // two are plenty. Together: a camera with 3 viewers 174 -> 139 MB (NODEMEM 12-05). core-child.cjs removes the variable
+      // before the core runs, so the core still sees an empty environment.
+      env: { MALLOC_ARENA_MAX: '2' }, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], serialization: 'json',
+    });
+    const me = { child, build: core.build };
+    child.stdout.on('data', childLog);
+    child.stderr.on('data', childLog);
+    const mine = () => cur === me;
+    child.on('message', (msg) => {
+      if (!msg || typeof msg !== 'object' || typeof msg.t !== 'string') return;
+      if (msg.t === 'log' && Array.isArray(msg.a) && cfg.log) { cfg.log(...msg.a.map((x) => String(x))); return; }
+      if (msg.t === 'store') { store.apply(msg.k, msg.v); return; }   // the profile is one, whichever process wrote it
+      if (!mine()) return;
+      if (msg.t === 'xv') { xvServe(child, msg); return; }
+      if (msg.t === 'ev' && typeof msg.type === 'string') push({ type: msg.type, data: msg.data });
+      else if (msg.t === 'reply') { const res = waiting.get(msg.id); if (res) { waiting.delete(msg.id); res(msg.r && typeof msg.r === 'object' ? msg.r : { ok: false, error: 'The meeting answered something that cannot be carried.' }); } }
+      else if (msg.t === 'ready') { readyAt = Date.now(); for (const f of readyWait) f(); readyWait.clear(); }
+      else if (msg.t === 'fail') { failed = String(msg.error || 'The meeting core stopped.').slice(0, 500); settleAll(failed); }
+      else if (msg.t === 'reload') onReload(me, msg);
+    });
+    child.on('exit', () => {
+      if (!mine() || restarting) return;
+      exited = true;
+      if (xv) xv.unload().catch(() => {});
+      store.flush();
+      settleAll('The meeting core stopped.');
+      if (!closed) { closed = true; push({ type: 'left', data: { reason: 'manual', why: failed ? 'core-failed' : 'core-exited' } }); }
+    });
+    // THE CORE, FILE BY FILE. Each signed file is fetched, checked against the signed list and handed to the child, a
+    // few at a time; the child runs nothing before 'start', which goes only once every file passed. This process never
+    // holds the whole core (~5 M characters) or one message carrying all of it: it is an agent's long-lived parent (a camera
+    // board's daemon), and what it allocates at the start stays in its footprint.
+    try {
+      if (filesJson !== null) await sendNow(child, { t: 'file', rel: FILES_JSON, text: filesJson });
+      const todo = core.paths.filter((p) => p !== FILES_JSON);
+      await Promise.all(Array.from({ length: 3 }, async () => { while (todo.length) { const rel = todo.shift(); await sendNow(child, { t: 'file', rel, text: await core.read(rel) }); } }));
+    } catch (e) {
+      try { child.kill(); } catch (e2) {}
+      throw e;
+    }
+    child.send({ t: 'start', url, origin: core.origin, storage: store.data, cfg: { session, release: core.build, followReleases: cfg.followReleases !== false, debugDir, log: !!cfg.log, noWebrtc: !wr, h264: cfg.camera === 'h264', werift: wr ? wr.main : null, opus: op ? op.main : null, opusNative: op ? op.native : null, libav: vp ? vp.main : null, meshC: meshC || undefined, xv: !!xv, xvH264: !!(xv && xv.decodeH264) } });
+    return me;
+  }
+
+  // THE CORE ASKED FOR A RELOAD (js/core/node.js RELOAD): its participant has left with the reload mark and stopped.
+  function onReload(me, msg) {
+    const info = (msg.info && typeof msg.info === 'object') ? msg.info : {};
+    const reason = String(info.reason || 'reload');
+    if (msg.session && typeof msg.session === 'object') session = msg.session;
+    const old = me.child;
+    const now = Date.now();
+    while (restarts.length && now - restarts[0] > RESTART_WINDOW_MS) restarts.shift();
+    if (!RESTARTS.has(reason) || restarts.length >= RESTART_MAX) {
+      // the door (or a loop): this seat is out of the meeting
+      closed = true;
+      push({ type: 'left', data: { reason: RESTARTS.has(reason) ? 'manual' : reason, why: RESTARTS.has(reason) ? 'restart-loop' : reason } });
+      settleAll('This meeting is closed.');
+      try { old.disconnect(); } catch (e) {}
+      store.flush();
+      return;
+    }
+    restarts.push(now);
+    readyAt = 0;
+    const from = me.build;
+    restarting = (async () => {
+      try { old.disconnect(); } catch (e) {}   // its participant stopped; the process ends
+      let next;
+      try { next = await boot(info.latest); }
+      catch (e) {
+        closed = true; restarting = null;
+        settleAll(String((e && e.message) || e));
+        push({ type: 'left', data: { reason: 'manual', why: 'update-failed', error: String((e && e.message) || e).slice(0, 300) } });
+        return;
+      }
+      if (closed) { try { next.child.disconnect(); } catch (e) {} restarting = null; return; }
+      cur = next; restarting = null;
+      await waitReady(60000).catch(() => {});
+      if (cur === next && !closed) push({ type: 'rejoined', data: { reason, from, to: next.build } });
+    })();
+  }
+
+  function waitReady(lim) {
+    return new Promise((res) => { if (readyAt || failed || exited) return res(); const t = setTimeout(res, lim); readyWait.add(() => { clearTimeout(t); res(); }); });
+  }
+
+  cur = await boot(null);
 
   return {
     kind: 'core',
-    build: core.build,
-    pid: child.pid,
+    get build() { return cur.build; },
+    get pid() { return cur.child.pid; },
     onEvent(fn) { onEv = fn; for (const ev of early.splice(0)) fn(ev); },
     async hookNow() {},
     async ready(ms) {
       const lim = ms || 60000;
-      if (!readyAt && !failed && !exited) await new Promise((res) => { const t = setTimeout(res, lim); readyWait.add(() => { clearTimeout(t); res(); }); });
+      await waitReady(lim);
       if (readyAt) return;
       throw new Error(failed || 'The meeting core did not start its agent API in ' + Math.round(lim / 1000) + ' s.');
     },
     // the H.264 camera's access units: fire and forget (one per picture), no answer
     writeAu(au, ms) {
-      if (closed || exited) return false;
-      try { child.send({ t: 'au', b: Buffer.from(au.buffer ? new Uint8Array(au.buffer, au.byteOffset, au.byteLength) : au).toString('base64'), ms: typeof ms === 'number' ? ms : Date.now() }); return true; } catch (e) { return false; }
+      if (closed || exited || restarting) return false;
+      try { cur.child.send({ t: 'au', b: Buffer.from(au.buffer ? new Uint8Array(au.buffer, au.byteOffset, au.byteLength) : au).toString('base64'), ms: typeof ms === 'number' ? ms : Date.now() }); return true; } catch (e) { return false; }
     },
-    call(name, args) {
-      if (closed || exited) return Promise.resolve({ ok: false, error: 'This meeting is closed.' });
+    async call(name, args) {
+      // a call made while the seat reloads goes to the seat that comes back
+      if (restarting) { await restarting; await waitReady(60000); }
+      if (closed || exited) return { ok: false, error: 'This meeting is closed.' };
       const id = ++nextId;
-      return new Promise((res) => { waiting.set(id, res); child.send({ t: 'call', id, name: String(name), args: args || {} }); });
+      return new Promise((res) => { waiting.set(id, res); cur.child.send({ t: 'call', id, name: String(name), args: args || {} }); });
     },
     async close() {
-      if (closed) return;
+      if (closed && (exited || !cur)) { push({ type: 'left', data: { reason: 'manual', why: 'closed' } }); return; }
       closed = true;
-      if (!exited) {
+      if (restarting) await restarting;
+      const child = cur.child;
+      if (!exited && child.connected) {
         await new Promise((res) => {
           child.once('exit', res);
           // the goodbye first; then the channel closes, which ends the child once its farewell has left
