@@ -102,6 +102,7 @@ const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 
 // xvRunner(opts) -> the runner the core takes as opts.media.xv (or the SDK's core child reaches over its channel).
 //   opts.cacheDir  where checked models are kept (default <os cache>/gifos-agent/xv); opts.runtime 'auto' | 'native' | 'web'
+//   opts.maxModelBytes  the largest model file this computer loads (default: what fits in half its memory)
 //   opts.ffmpeg    the ffmpeg to decode an H.264 camera's keyframes with (default 'ffmpeg' on PATH; false: none)
 //   opts.fetch     a fetch (tests); opts.log(line)
 //   opts.test      TESTS ONLY, never a real picture: { score(id) -> number | null } puts that explicit score on every frame of
@@ -113,6 +114,12 @@ export function xvRunner(opts = {}) {
   const test = opts.test || null;
   const native = opts.runtime === 'web' ? '' : nativeOrt();
   if (opts.runtime === 'native' && !native) throw new Error('onnxruntime-node is not installed or does not load on this machine');
+  // A SMALL BOARD: a model whose loaded size would not fit this computer is refused (the core reads "cannot run the video
+  // check": it holds the picture where a check is required) instead of the board running out of memory and the whole seat
+  // dying. Loaded, a model takes about LOAD_FACTOR times its file (measured: the 90 MB confirming model ~450 MB resident);
+  // it must fit in half the machine's memory. opts.maxModelBytes overrides the limit.
+  const LOAD_FACTOR = 5;
+  const maxModelBytes = opts.maxModelBytes != null ? +opts.maxModelBytes : os.totalmem() / 2 / LOAD_FACTOR;
   const ffmpeg = opts.ffmpeg === false ? '' : (opts.ffmpeg || 'ffmpeg');
   const canH264 = !!ffmpeg && hasFfmpeg(ffmpeg);
   let w = null, wReady = null, seq = 0;
@@ -177,6 +184,7 @@ export function xvRunner(opts = {}) {
     async load(entry) {
       if (test && test.failLoad) throw new Error('download failed: forced load failure (test)');
       if (loaded.has(entry.id)) return loaded.get(entry.id);
+      if (entry.file && entry.file.bytes > maxModelBytes) throw new Error('this device cannot run the video check (not enough memory for ' + entry.file.name + ')');
       const bytes = await pinnedFile(entry.base, entry.file);
       await thread(entry);
       const u8 = new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength).slice();

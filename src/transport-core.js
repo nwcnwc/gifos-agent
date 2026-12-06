@@ -17,6 +17,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fork } from 'node:child_process';
+import { xvRunner } from './xv.js';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { openSignedCore } from './core-trust.js';
@@ -93,7 +94,9 @@ function profileStore(dir) {
   };
 }
 
-// coreTransport(url, cfg): cfg = { name, relay?, room?, password?, profile?, coreKeys?, fetch?, log? }
+// coreTransport(url, cfg): cfg = { name, relay?, room?, password?, profile?, coreKeys?, fetch?, log?, xv?, xvOptions? }
+// xv: false runs no explicit-content check model (the seat then cannot check: the core holds its picture wherever a
+// check is required); xvOptions: the model runner's options (src/xv.js: cacheDir, runtime).
 // coreKeys: public keys (base64) to trust in place of GifOS's pinned key, for a core you built and signed yourself.
 // It is the operator's choice, never something a meeting link can set.
 export async function coreTransport(url, cfg = {}) {
@@ -148,8 +151,29 @@ export async function coreTransport(url, cfg = {}) {
   let nextId = 0;
   const push = (ev) => { if (onEv) onEv(ev); else early.push(ev); };
   const settleAll = (why) => { for (const res of waiting.values()) res({ ok: false, error: why }); waiting.clear(); for (const f of readyWait) f(); readyWait.clear(); };
+  // THE EXPLICIT-CONTENT CHECK'S MODEL RUNNER (src/xv.js), here in the SDK process for the core's own process to reach
+  // (core-child.cjs xvRunnerProxy). cfg.xv === false: none, and the seat cannot check (the core then holds its picture
+  // wherever a check is required). cfg.xvOptions: the runner's options (cacheDir, runtime; tests: test).
+  let xv = null;
+  if (cfg.xv !== false && wr) {
+    try { xv = xvRunner(Object.assign({ cacheDir: cfg.profile ? path.join(cfg.profile, 'xv-cache') : undefined, log: cfg.log ? (l) => cfg.log('xv', l) : undefined }, cfg.xvOptions || {})); }
+    catch (e) { xv = null; if (cfg.log) cfg.log('xv', 'the explicit-content check cannot run here: ' + String((e && e.message) || e)); }
+  }
+  async function xvServe(msg) {
+    const reply = (m) => { try { if (!exited) child.send(Object.assign({ t: 'xvr', id: msg.id }, m)); } catch (e) {} };
+    try {
+      if (!xv) throw new Error('this device cannot run the video check (no model runner)');
+      const a = msg.a || {};
+      if (msg.op === 'load') reply({ r: await xv.load(a) });
+      else if (msg.op === 'run') reply({ r: await xv.run(String(a.id), new Uint8Array(Buffer.from(String(a.b || ''), 'base64'))) });
+      else if (msg.op === 'unload') { await xv.unload(); reply({ r: true }); }
+      else if (msg.op === 'h264' && xv.decodeH264) { const px = await xv.decodeH264(new Uint8Array(Buffer.from(String(a.b || ''), 'base64')), +a.size | 0); reply({ r: Buffer.from(px.buffer, px.byteOffset, px.byteLength).toString('base64') }); }
+      else throw new Error('unknown check request');
+    } catch (e) { reply({ e: String((e && e.message) || e) }); }
+  }
   child.on('message', (msg) => {
     if (!msg || typeof msg !== 'object' || typeof msg.t !== 'string') return;
+    if (msg.t === 'xv') { xvServe(msg); return; }
     if (msg.t === 'ev' && typeof msg.type === 'string') push({ type: msg.type, data: msg.data });
     else if (msg.t === 'reply') { const res = waiting.get(msg.id); if (res) { waiting.delete(msg.id); res(msg.r && typeof msg.r === 'object' ? msg.r : { ok: false, error: 'The meeting answered something that cannot be carried.' }); } }
     else if (msg.t === 'store') store.apply(msg.k, msg.v);
@@ -159,6 +183,7 @@ export async function coreTransport(url, cfg = {}) {
   });
   child.on('exit', () => {
     exited = true;
+    if (xv) xv.unload().catch(() => {});
     store.flush();
     settleAll('The meeting core stopped.');
     if (!closed) { closed = true; push({ type: 'left', data: { reason: 'manual', why: failed ? 'core-failed' : 'core-exited' } }); }
@@ -178,7 +203,7 @@ export async function coreTransport(url, cfg = {}) {
     try { child.kill(); } catch (e2) {}
     throw e;
   }
-  child.send({ t: 'start', url, origin: core.origin, storage: store.data, cfg: { session, debugDir, log: !!cfg.log, noWebrtc: !wr, h264: cfg.camera === 'h264', werift: wr ? wr.main : null, opus: op ? op.main : null, opusNative: op ? op.native : null, libav: vp ? vp.main : null, meshC: meshC || undefined } });
+  child.send({ t: 'start', url, origin: core.origin, storage: store.data, cfg: { session, debugDir, log: !!cfg.log, noWebrtc: !wr, h264: cfg.camera === 'h264', werift: wr ? wr.main : null, opus: op ? op.main : null, opusNative: op ? op.native : null, libav: vp ? vp.main : null, meshC: meshC || undefined, xv: !!xv, xvH264: !!(xv && xv.decodeH264) } });
 
   return {
     kind: 'core',

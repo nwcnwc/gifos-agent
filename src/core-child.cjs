@@ -109,8 +109,40 @@ function camAu(msg) {
 //   Opus + opusNative: opusscript and its own wasm module (voice and ears);
 //   libav + libavModule: the VP8 build's path (the encoder thread loads it there) and that file already required here
 //   (the decoders), only when the site has a Node video port: camera, packing and forwarding of pictures.
+// THE EXPLICIT-CONTENT CHECK'S MODEL RUNNER lives in the SDK process (src/xv.js: it downloads and checks the pinned models
+// and runs them on a thread of its own); this process may do neither. The core reaches it over this channel: a model is
+// named by its pin (the bytes never come here), a frame goes as base64 RGBA and comes back as class scores. The core keeps
+// every decision (js/core/ports/xv.js over js/gifos-explicit.js).
+//   child -> parent  { t: 'xv', id, op: 'load' | 'run' | 'unload' | 'h264', a }     parent -> child  { t: 'xvr', id, r } | { t: 'xvr', id, e }
+const xvWait = new Map();
+let xvSeq = 0;
+function xvAsk(op, a) {
+  return new Promise((ok, bad) => {
+    const id = ++xvSeq;
+    xvWait.set(id, { ok, bad });
+    send({ t: 'xv', id, op, a });
+  });
+}
+function xvAnswer(msg) {
+  const w = xvWait.get(msg.id);
+  if (!w) return;
+  xvWait.delete(msg.id);
+  if (typeof msg.e === 'string') w.bad(new Error(msg.e)); else w.ok(msg.r);
+}
+const b64 = (u8) => Buffer.from(u8.buffer, u8.byteOffset, u8.byteLength).toString('base64');
+function xvRunnerProxy(cfg) {
+  const r = {
+    load: (entry) => xvAsk('load', entry),
+    run: (id, rgba) => xvAsk('run', { id, b: b64(rgba) }),
+    unload: () => xvAsk('unload', {}),
+  };
+  if (cfg.xvH264) r.decodeH264 = (annexB, size) => xvAsk('h264', { b: b64(annexB), size }).then((x) => new Uint8Array(Buffer.from(String(x || ''), 'base64')));
+  return r;
+}
+
 function nodeMedia(cfg, nm) {
   const media = { Opus: require(String(cfg.opus)) };
+  if (cfg.xv && nm.xv) media.xv = xvRunnerProxy(cfg);
   // an H.264 camera (join camera: 'h264'): the seat's links offer H.264, and the core's H.264 port carries the encoder's
   // access units as they are (no codec runs here for it)
   if (cfg.h264 && nm.h264) media.h264 = true;
@@ -197,6 +229,7 @@ async function close() {
 
 process.on('message', (msg) => {
   if (!msg || typeof msg !== 'object') return;
+  if (msg.t === 'xvr') { xvAnswer(msg); return; }
   if (msg.t === 'file') { if (!started && coreFiles && typeof msg.rel === 'string' && typeof msg.text === 'string') coreFiles[msg.rel] = msg.text; }
   else if (msg.t === 'start') start(msg).catch((e) => { send({ t: 'log', a: ['error', 'start', String((e && e.stack) || e).slice(0, 2000)] }); send({ t: 'fail', error: String((e && e.message) || e) }); setTimeout(() => process.exit(1), 50); });
   else if (msg.t === 'call') call(msg);
