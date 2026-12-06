@@ -43,11 +43,16 @@ def write_json(path, obj):
 
 
 def site_latest(site):
-    """The live GifOS release (version.json "latest"), or None when the site does not answer."""
+    """The live GifOS release (version.json "latest"), or None when the site does not answer.
+    It sends its own User-Agent: the site's CDN refuses urllib's default one (403), and with it this channel never
+    saw a release and never joined again."""
     try:
-        with urllib.request.urlopen(site + "/version.json?ts=%d" % time.time(), timeout=20) as r:
+        req = urllib.request.Request(site + "/version.json?ts=%d" % time.time(),
+                                     headers={"User-Agent": "gifos-agent-example/tv_channel.py"})
+        with urllib.request.urlopen(req, timeout=20) as r:
             return json.load(r).get("latest")
-    except Exception:
+    except Exception as e:
+        log("site.check.fail", m=str(e)[:160])
         return None
 
 
@@ -60,6 +65,7 @@ async def main():
     ap.add_argument("--state", default="state")
     ap.add_argument("--site", default="https://gifos.app")
     ap.add_argument("--name", default="My TV (a GifOS channel)")
+    ap.add_argument("--check-every", type=float, default=300, help="seconds between release checks")
     a = ap.parse_args()
     password = os.environ.get("GIFOS_HOST_PASSWORD", "")
     if not password:
@@ -125,9 +131,11 @@ async def main():
             elif time.time() - hosted > 120:
                 raise SystemExit("not hosting the room")
             # A new GifOS release: leave and join again, so the seat runs the release fresh viewers get.
-            if time.time() - checked > 300:
+            if time.time() - checked > a.check_every:
                 checked = time.time()
                 now = site_latest(site)
+                if now and not release:     # the check at the start failed: this is the release the seat joined on
+                    release = now
                 if now and release and now != release:
                     log("site.update", to=now)
                     release = now
