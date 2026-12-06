@@ -10,6 +10,7 @@ decoded or encoded again on the camera.
 - A Raspberry Pi with a camera module and a hardware H.264 encoder: a Pi Zero 2 W or a Pi 4 (a Pi 5 has no hardware
   encoder). Raspberry Pi OS with `rpicam-vid` (older releases call it `libcamera-vid`).
 - Node 22 or later (`node -v`), and this package: `npm install @gifos-app/agent`.
+- `ffmpeg`, for the explicit-content check (below).
 - Two passwords: the host password (it makes the camera the room's host) and the room password (viewers type it).
 
 ## Who sees the camera clear
@@ -17,6 +18,29 @@ decoded or encoded again on the camera.
 The room is a hosted room: the camera is its host, and it shows its picture with No blur. In a hosted room a tile is
 clear when a password is set, the host is present and that tile's owner chose No blur. Viewers need no camera of their
 own. Anyone without the room password stays at the door.
+
+## The explicit-content check
+
+Rooms where a check is required (every room listed on gifos.tv, every open room, and a hosted room unless its paid host
+turned "Block explicit content" off) check every camera picture before it leaves, on this computer, exactly as a browser
+does: the same models, the same rules. The SDK runs them:
+
+- `onnxruntime-node` (installed with this package as an optional dependency; Linux x64 and arm64, macOS, Windows). Where
+  it cannot install (32-bit ARM) the SDK downloads ONNX Runtime's WebAssembly build instead: slower and larger.
+- `ffmpeg` on the PATH, to decode the camera's latest keyframe when the check looks (`sudo apt install ffmpeg`).
+- The models are downloaded once from the GifOS model host, checked byte for byte against their published SHA-256, and kept
+  in the profile folder (`xv-cache`).
+
+Nothing is loaded until a picture needs checking, and everything is released a minute after none does. The camera looks
+at its own picture on a phone's schedule (one look every few seconds, at most a few percent of one core). A picture is
+held, and viewers see a plain grey picture, until its first look passes, while a look finds it explicit, and whenever the
+check cannot run (no `ffmpeg`, a model that will not download, `onnxruntime-node` missing): a camera that cannot check
+never sends its picture where a check is required.
+
+Memory: the first model needs about 100 MB more. The second, confirming model (used only when the first finds a picture
+suspect) needs about 450 MB more, so on a board with less than about 1 GB of memory the SDK does not load it: a suspect
+picture is then held until the first model sees it clean again. A Pi Zero 2 W (512 MB) therefore runs the check with the
+first model only; a Pi 4 with 2 GB or more runs both.
 
 ## Viewers
 
