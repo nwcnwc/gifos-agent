@@ -126,3 +126,23 @@ test('core transport: sent to the door, the seat ends with left and its reason',
   assert.equal(meet.closed, true);
   await assert.rejects(meet.state(), /closed/);
 });
+
+test('core transport: too old for the relay restarts too; a restart loop ends the seat', gate, async () => {
+  const fetch = fakeFetch(signSite({ 'js/core/node.js': RELOAD_HOST, 'js/core/files.json': '{"core":[]}' }, KEY));
+  const t = await coreTransport('https://example.test/run.html#room=abc&agent=1', { name: 'Ada (Sam’s assistant)', fetch, coreKeys: [KEY.pub], noWebrtc: true });
+  const meet = new Meeting(t);
+  await t.ready(2000);
+  const reasons = [];
+  meet.on('rejoined', (d) => reasons.push(d.reason));
+  const left = new Promise((res) => meet.on('left', res));
+  for (let i = 0; i < 5; i++) {
+    const back = new Promise((res) => { const off = meet.on('rejoined', () => { off(); res(); }); });
+    await meet.call('reload-me', { reason: 'too-old' });
+    await back;
+  }
+  assert.deepEqual(reasons, ['too-old', 'too-old', 'too-old', 'too-old', 'too-old']);
+  assert.equal((await meet.state()).boots, '6');
+  await meet.call('reload-me', { reason: 'too-old' });
+  const d = await left;
+  assert.equal(d.why, 'restart-loop', 'the sixth restart in ten minutes ends the seat');
+});
