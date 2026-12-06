@@ -24,6 +24,11 @@ npm install @gifos-app/agent             # Node 20+
 npm install kokoro-js                    # optional: the default voice for say() (downloads its model on first use)
 ```
 
+Core mode (a seat with no browser) checks outgoing video in rooms that require it with `onnxruntime-node`, an
+optional dependency. On x86-64 Linux its install step tries to fetch GPU libraries and can fail, and npm then skips the
+package without an error; the seat falls back to the slower WebAssembly runtime. To get the native runtime there, install
+with `ONNXRUNTIME_NODE_INSTALL=skip npm install @gifos-app/agent` (the CPU runtime ships in the package).
+
 It needs a Chrome or Edge on the computer. With neither, run `npx playwright install chromium` once, or set
 `GIFOS_CHROME` to a Chrome or Chromium binary. It never downloads a browser by itself.
 
