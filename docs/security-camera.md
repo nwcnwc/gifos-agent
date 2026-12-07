@@ -66,38 +66,53 @@ recording. Two encoder settings matter:
 ## Keep it running
 
 The example writes `<state>/health.json` every 5 seconds (`ok`, `joined`, `host`, `people`, `pictures`,
-`lastPictureMsAgo`, `keyframeAsks`) and exits non-zero when it cannot keep the camera on the air: the encoder stopped, no
-picture for 30 seconds, or it has not been the room's host for two minutes. When GifOS releases a new version it exits
-0 so it starts again on the new release. A supervisor brings it back:
+`lastPictureMsAgo`, `keyframeAsks`, `rejoins`, `cameraReopens`, `rssMb`) and exits non-zero when it cannot keep the
+camera on the air: the encoder stopped, no picture for 30 seconds, or it has not been the room's host for two minutes.
 
-```ini
-# /etc/systemd/system/gifos-camera.service
-[Unit]
-Description=GifOS security camera
-After=network-online.target
-Wants=network-online.target
+GifOS releases need no restart. The seat's core follows the site by itself: when it must move to a new release (the
+oldest release that can still meet rises past it, the meet floor) it comes back in the same room on the new signed core,
+and the example opens the camera again there while the encoder keeps running (viewers see a short gap). A camera that is
+on the air, or hosts on a paid plan or pass, is a meeting that must not be interrupted, so an ordinary release does not
+move it on its own; the meet floor always does.
 
-[Service]
-User=camera
-Environment=GIFOS_CORE_MODE=1
-# small boards (512 MB): fewer malloc arenas and a small young generation for this process too (the core's process
-# gets both from the SDK)
-Environment=MALLOC_ARENA_MAX=2
-EnvironmentFile=/etc/gifos-camera.env
-# /etc/gifos-camera.env (mode 600): GIFOS_HOST_PASSWORD=...  GIFOS_ROOM_PASSWORD=...
-WorkingDirectory=/opt/gifos-camera
-ExecStart=/usr/bin/node --max-semi-space-size=2 node_modules/@gifos-app/agent/examples/security-camera.mjs porch --state /var/lib/gifos-camera
-Restart=always
-RestartSec=5
-StateDirectory=gifos-camera
+`examples/systemd` has a systemd USER unit for any number of cameras (`gifos-camera@<name>.service`, its settings in
+`~/.config/gifos-camera/<name>.env`, mode 600), a watchdog (`camera-watchdog.sh`, run every minute by
+`gifos-camera-watchdog@<name>.timer`) that restarts a camera whose `health.json` is older than 60 seconds or says
+`ok: false` (a process that hangs is what systemd cannot see by itself), and the install steps at the top of the unit:
 
-[Install]
-WantedBy=multi-user.target
+```sh
+mkdir -p ~/.config/systemd/user ~/.config/gifos-camera
+cp examples/systemd/gifos-camera@.service examples/systemd/gifos-camera-watchdog@.* ~/.config/systemd/user/
+cp examples/systemd/camera-watchdog.sh ~/.config/gifos-camera/
+$EDITOR ~/.config/gifos-camera/porch.env && chmod 600 ~/.config/gifos-camera/porch.env
+systemctl --user daemon-reload
+systemctl --user enable --now gifos-camera@porch.service gifos-camera-watchdog@porch.timer
+loginctl enable-linger "$USER"
 ```
 
-`systemctl enable --now gifos-camera`. A watchdog can also read `health.json`: a file older than 30 seconds, or
-`ok: false`, means the camera is down. The seat's profile (its person key and the room's host key) lives in
-`<state>/profile`, so the camera comes back as the same host of the same room, and it leaves the door password as it is.
+`porch.env` for a private camera:
+
+```ini
+GIFOS_HOST_PASSWORD=...
+GIFOS_ROOM_PASSWORD=...
+GIFOS_AGENT=/opt/gifos-agent
+NODE=/usr/bin/node
+CAMERA_ROOM=porch
+CAMERA_NAME=Porch (Sam's camera)
+```
+
+A camera channel (a broadcast on the Stage anyone with the link can watch; with a plan or pass that carries a clear
+Stage, each viewer taps the blurred Stage once to see it clear; `--listed` keeps its gifos.tv listing live) leaves out
+the room password and adds:
+
+```ini
+CAMERA_ARGS=--cast --credentials /home/me/pass.gif --listed https://gifos.tv/...
+CAMERA_ENCODER=-- ffmpeg -loglevel error -rtsp_transport tcp -i rtsp://user:pass@camera/stream -c copy -f h264 -
+```
+
+The seat's profile (its person key and the room's host key) lives in the state folder
+(`~/.local/state/gifos-camera/<name>/profile`), so the camera comes back as the same host of the same room, and it leaves
+the door password as it is.
 
 ## In your own program
 

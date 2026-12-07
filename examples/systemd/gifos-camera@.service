@@ -1,0 +1,50 @@
+# A GifOS camera as a systemd USER unit, one instance per camera: gifos-camera@<name>.service runs
+# examples/security-camera.mjs with ~/.config/gifos-camera/<name>.env (mode 600). Install:
+#   mkdir -p ~/.config/systemd/user ~/.config/gifos-camera
+#   cp gifos-camera@.service gifos-camera-watchdog@.service gifos-camera-watchdog@.timer ~/.config/systemd/user/
+#   cp camera-watchdog.sh ~/.config/gifos-camera/
+#   $EDITOR ~/.config/gifos-camera/porch.env && chmod 600 ~/.config/gifos-camera/porch.env
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now gifos-camera@porch.service gifos-camera-watchdog@porch.timer
+#   loginctl enable-linger "$USER"        # keeps it running with nobody logged in
+# <name>.env, one VAR=value per line:
+#   GIFOS_HOST_PASSWORD=...     the host password of the room (required)
+#   GIFOS_ROOM_PASSWORD=...     the door password of a private camera (leave it out for a channel)
+#   GIFOS_AGENT=/opt/gifos-agent   the @gifos-app/agent package folder (the one holding examples/)
+#   NODE=/usr/bin/node          Node 22 or later
+#   CAMERA_ROOM=porch           the room name
+#   CAMERA_NAME=Porch camera    the name viewers see (default: the instance name)
+#   CAMERA_ARGS=--cast --credentials /home/me/pass.gif --listed https://gifos.tv/...   options of the example
+#   CAMERA_ENCODER=-- ffmpeg -loglevel error -rtsp_transport tcp -i rtsp://... -c copy -f h264 -
+#                               the encoder after "--" (default: rpicam-vid on a Raspberry Pi)
+# A new GifOS release needs no restart: the core follows the site by itself and the camera opens again in the same room.
+# systemd starts it again when it exits (the encoder stopped, no picture, not hosting), the watchdog when health.json
+# goes stale (a process that hangs).
+[Unit]
+Description=GifOS camera %i
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+EnvironmentFile=%E/gifos-camera/%i.env
+Environment=GIFOS_CORE_MODE=1
+# small boards: fewer malloc arenas (the core process gets the same from the SDK)
+Environment=MALLOC_ARENA_MAX=2
+WorkingDirectory=%h
+ExecStart=/bin/sh -c 'exec "$NODE" --max-semi-space-size=2 "$GIFOS_AGENT/examples/security-camera.mjs" "$CAMERA_ROOM" --state "%S/gifos-camera/%i" --name "$${CAMERA_NAME:-%i}" $CAMERA_ARGS $CAMERA_ENCODER'
+Restart=always
+RestartSec=5
+TimeoutStopSec=20
+# mixed: SIGTERM to the camera process alone, which closes its core child itself (the goodbye and the gifos.tv off-air
+# note go out); whatever is left gets SIGKILL after TimeoutStopSec. control-group would kill the core child at once.
+KillMode=mixed
+Nice=5
+MemoryHigh=600M
+MemoryMax=800M
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

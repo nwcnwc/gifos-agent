@@ -68,8 +68,9 @@ function seated(meet, ms) {
 // hostPassword: host the link's hosted room. The seat holds the room's host key (derived here; the password stays in
 // this process) the way the page keeps it after "Host a private meeting", so it joins as the room's host. A link with
 // no v= gets this password's verifier; meet.link is the room's link either way.
-// listed: the room's gifos.tv listing (the address "Publish to GifOS.tv" gave). The page then keeps the listing live
-// while this seat hosts the room: its on-air note, a keep-alive every few minutes, its off-air note when it leaves.
+// listed: the room's gifos.tv listing (the address "Publish to GifOS.tv" gave). The seat's core then keeps the listing
+// live while this seat hosts the room, in a browser and in core mode alike (the site's js/meet-tvair.js): its on-air note,
+// a keep-alive every few minutes, its off-air note when it leaves.
 // credentials: a credentials GIF (a subscription file or a pass; a path or the bytes), used before the seat knocks.
 // A core seat follows the site by itself (no watchSite needed): when the meet floor rises, an emergency release is out,
 // the relay turns its wire away, or a new release is live, the core's own update rule moves it; the seat comes back in

@@ -1,0 +1,7 @@
+# The watchdog of gifos-camera@<name>: restarts it when its health.json is stale or not ok (camera-watchdog.sh).
+[Unit]
+Description=GifOS camera %i watchdog
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash %E/gifos-camera/camera-watchdog.sh %i

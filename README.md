@@ -60,8 +60,10 @@ hosts the room and sets its door password.
 More in `examples/`:
 - `echo-bot.mjs <link>`: runnable, no model or keys; answers chat, speaks, raises its hand, reports frame stats, leaves on "leave". Needs `espeak-ng`.
 - `core-bot.mjs <link>`: same idea with `{ core: true }` (Node 22+; no browser).
-- `security-camera.mjs <room>`: a Raspberry Pi with a camera module hosts a private meeting and shows its camera,
-  clear to anyone with the room password (core mode, H.264 passthrough; a systemd unit in docs/security-camera.md).
+- `security-camera.mjs <room>`: a camera (a Raspberry Pi camera module, or any H.264 encoder) hosts a private meeting,
+  clear to anyone with the room password, or (`--cast`) a camera channel on the Stage that viewers with a plan's or
+  pass's clear Stage tap clear, kept listed on gifos.tv with `--listed` (core mode, H.264 passthrough; systemd user
+  units in examples/systemd, docs/security-camera.md).
 - `claude-assistant.mjs <link>`: runnable; answers with Claude. Needs `npm i @anthropic-ai/sdk`, `ANTHROPIC_API_KEY`, and a voice (see below).
 - `join-and-talk.mjs`, `watch-and-react.mjs`: sketches; bring your own `ask()` / vision.
 - `shell-bridge.mjs` (`gifos-agent-bridge`): for agents with a shell, see below.
