@@ -21,6 +21,7 @@ import { xvRunner } from './xv.js';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { openSignedCore, buildBefore } from './core-trust.js';
+import { siteVersion } from './site.js';
 import { CORE_MODE, CORE_MODE_OFF } from './flags.js';
 
 const require = createRequire(import.meta.url);
@@ -94,7 +95,7 @@ function profileStore(dir) {
   };
 }
 
-// coreTransport(url, cfg): cfg = { name, relay?, room?, password?, profile?, coreKeys?, fetch?, log?, followReleases?, xv?, xvOptions? }
+// coreTransport(url, cfg): cfg = { name, relay?, room?, password?, profile?, coreKeys?, fetch?, log?, followReleases?, edge?, xv?, xvOptions? }
 // xv: false runs no explicit-content check model (the seat then cannot check: the core holds its picture wherever a
 // check is required); xvOptions: the model runner's options (src/xv.js: cacheDir, runtime).
 // coreKeys: public keys (base64) to trust in place of GifOS's pinned key, for a core you built and signed yourself.
@@ -286,7 +287,11 @@ export async function coreTransport(url, cfg = {}) {
     return new Promise((res) => { if (readyAt || failed || exited) return res(); const t = setTimeout(res, lim); readyWait.add(() => { clearTimeout(t); res(); }); });
   }
 
-  cur = await boot(null);
+  // THE FIRST START runs the live release (version.json "latest", its /versions/<x>/ folder): what the meeting's people
+  // run. The site root is the unreleased edge build, which need not match the release's signature. No version.json or
+  // no signed release folder: the root, as before. cfg.edge: true starts on the root (an operator testing the edge).
+  const live = cfg.edge ? null : await siteVersion(origin, { fetchImpl: cfg.fetch });
+  cur = await boot(live && live.latest);
 
   return {
     kind: 'core',
