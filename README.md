@@ -24,6 +24,14 @@ npm install @gifos-app/agent             # Node 20+
 npm install kokoro-js                    # optional: the default voice for say() (downloads its model on first use)
 ```
 
+Core mode (a seat with no browser) checks its outgoing video in rooms that require it with ONNX Runtime's native CPU
+build. The first time a check runs, the SDK downloads the pinned `onnxruntime-node` package from the npm registry (about
+93 MB, once), checks it against its pinned SHA-512, and keeps only this computer's build (about 30 MB) in
+`~/.cache/gifos-agent/ort-1.22.0` (`GIFOS_ORT_DIR` moves it). It never runs that package's install script, so nothing
+GPU-related is downloaded. An `onnxruntime-node` you install yourself is used first. Where there is no native build
+(32-bit ARM) or the registry cannot be reached, the seat runs the slower WebAssembly build and says so in its log and as a
+process warning.
+
 It needs a Chrome or Edge on the computer. With neither, run `npx playwright install chromium` once, or set
 `GIFOS_CHROME` to a Chrome or Chromium binary. It never downloads a browser by itself.
 

@@ -76,7 +76,9 @@ function seated(meet, ms) {
 // A core seat follows the site by itself (no watchSite needed): when the meet floor rises, an emergency release is out,
 // the relay turns its wire away, or a new release is live, the core's own update rule moves it; the seat comes back in
 // the same meeting on the new signed core and the Meeting emits 'rejoined' { reason, from, to }. followReleases: false
-// moves it only for the floor and an emergency. Sent to the door (a password change, a ban), it emits 'left' { reason }.
+// moves it only for the floor and an emergency. A core seat starts on the live release (version.json "latest", the
+// signed /versions/<x>/ folder), the release the meeting's people run; edge: true starts it on the site root (the edge
+// build). Sent to the door (a password change, a ban), it emits 'left' { reason }.
 export async function join(url, opts = {}) {
   if (opts.core && !CORE_MODE) throw new Error(CORE_MODE_OFF);
   const name = agentName(opts.name, opts.owner);
@@ -140,7 +142,7 @@ async function lockRoom(meet, pw, ms = 30000) {
 
 async function joinCore(url, name, profile, opts) {
   const tts = opts.tts || (opts.voice === false ? null : await kokoroTts(opts.kokoro || {}));   // the voice first: the seat speaks through the core's media plane
-  const transport = await coreTransport(agentUrl(url), { name, relay: opts.relay, room: roomOf(url), password: opts.password, profile, coreKeys: opts.coreKeys, log: opts.log, meshC: opts.meshC, store: opts.store, camera: opts.camera, debugLogDir: opts.debugLogDir, followReleases: opts.followReleases, xv: opts.xv, xvOptions: opts.xvOptions });
+  const transport = await coreTransport(agentUrl(url), { name, relay: opts.relay, room: roomOf(url), password: opts.password, profile, coreKeys: opts.coreKeys, log: opts.log, meshC: opts.meshC, store: opts.store, camera: opts.camera, debugLogDir: opts.debugLogDir, followReleases: opts.followReleases, edge: opts.edge, xv: opts.xv, xvOptions: opts.xvOptions });
   const meet = new Meeting(transport, { tts });
   meet.core = true;
   meet.link = url;
