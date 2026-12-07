@@ -11,7 +11,7 @@ const KEY = testKey();
 
 const HOST = (tag) => `
 module.exports = {
-  async loadSite(origin, o) { const r = await o.fetch(origin + '/js/core/files.json'); return { id: '${tag}', files: await r.json() }; },
+  async loadSite(origin, o) { const r = await o.fetch(new URL('/js/core/files.json', origin).href);   // as js/core/node.js: from the site root URL, the signed bytes come from the folder return { id: '${tag}', files: await r.json() }; },
   createMeeting(opts) {
     const agent = { version: 1, on() {}, async call(name) {
       if (name === 'state') return { ok: true, state: { joined: true, tag: '${tag}', release: opts.release } };
