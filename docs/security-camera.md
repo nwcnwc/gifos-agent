@@ -63,6 +63,79 @@ recording. Two encoder settings matter:
 - `--intra N` is the keyframe interval in pictures. A viewer that lost the picture asks for a keyframe; an encoder behind
   a pipe cannot be asked, so it waits at most N pictures (15 at 15 fps: one second).
 
+## An IP camera (RTSP)
+
+Any network camera that streams H.264 over RTSP (most security cameras do) can be the picture instead of a camera
+module. The SDK speaks RTSP itself (`rtspCamera`, no ffmpeg) and passes the camera's pictures on as they are: no decode,
+no re-encode, so any small computer on the camera's network will do (on an x86 test box the bridge took about 1% of one
+core and 55 MB of memory; the whole camera seat's memory is under Measured below).
+
+```bash
+GIFOS_CORE_MODE=1 GIFOS_HOST_PASSWORD='...' GIFOS_ROOM_PASSWORD='...' \
+GIFOS_RTSP_URL='rtsp://viewer:camera-password@192.168.1.64:554/stream1' \
+  node node_modules/@gifos-app/agent/examples/security-camera.mjs driveway --state /var/lib/gifos-camera
+```
+
+`--rtsp URL` works too, but `GIFOS_RTSP_URL` keeps the camera's password out of the process list (put it in the
+service's `EnvironmentFile`). The user name and password never reach a log line, an event or `health.json`: every URL
+there reads `rtsp://***@host/...`. Basic and Digest logins are both spoken; give the camera a user of its own that can
+only view. The stream path is the camera maker's (`/stream1`, `/Streaming/Channels/101`, `/cam/realmonitor?channel=1&subtype=0`,
+`/axis-media/media.amp`...): the camera's manual or its RTSP settings page names it.
+
+`--rtsp-transport`:
+
+- `tcp` (the default): the pictures ride inside the RTSP connection. Works through any firewall and never loses a
+  packet on a busy network.
+- `udp`: the pictures come on their own ports. A little less delay on a clean local network; a lost packet costs the
+  picture until the next keyframe.
+- `auto`: UDP, and TCP from then on when no picture arrives over UDP within 3 seconds.
+
+`--rtsp-audio` also carries the camera's sound when it is G.711 (PCMU or PCMA, 8 kHz). AAC and other sound is not
+carried (said once in the log).
+
+### The camera's settings
+
+Set these in the camera's video (encoding) settings for the stream you give:
+
+- **Codec H.264.** H.265 (HEVC) is refused with a plain error and no retry: browsers in a meeting decode H.264, and the
+  camera is never re-encoded. "H.264+" / "Smart codec" modes are fine as long as the codec is H.264.
+- **No B-frames.** Browsers show WebRTC pictures only in display order. A camera that sends B-frames (pictures out of
+  display order) keeps working, but the SDK leaves the B-frames out, so viewers see fewer pictures a second (with two
+  B-frames per P-frame, a third of them), and with a "B-pyramid" only the pictures from each keyframe to the first
+  B-frame. The log and `health.json` (`problem`) say so once. Turn them off: a "B-frame" or "GOP" setting set to 0, or
+  the H.264 profile set to Baseline. Most security cameras send none.
+- **Keyframe (I-frame) interval 1 to 2 seconds** (at 15 fps: 15 to 30). RTSP has no way to ask a camera for a keyframe,
+  so a viewer who joins or lost the picture waits for the next one.
+- **15 to 25 fps, 640x360 to 1280x720, a constant or capped bit rate of 0.5 to 2 Mbit/s** suit most viewers' phones.
+  Every viewer gets the camera's own stream, so a lower "sub-stream" is often the better choice for many viewers.
+
+### What happens when things go wrong
+
+- The camera reboots, the network drops or the stream stops: the SDK tries again after 1, 2, 4 ... 30 s (back to 1 s
+  after a good minute). Viewers keep the room and see the picture again at the camera's first keyframe after it is
+  back. `health.json` keeps `ok: true` and the example waits up to 5 minutes for pictures before it exits.
+- A stream that stays connected but sends nothing for 10 s is ended and started again.
+- A wrong user name or password: `the camera refused the user name or password (401)`, in the log and in
+  `health.json` (`problem`), and the SDK tries again only after 1, 2, 4 ... 10 minutes: many cameras lock a user out
+  after a few failed logins.
+- `health.json` also carries `rtsp`: the transport, the stream's profile and size, pictures, keyframes, lost packets,
+  reconnects and the last error.
+
+### Measured
+
+A test camera on the local network (H.264 baseline, main and high profiles, 640x360 at 15 fps and 1280x720 at 25 fps),
+one viewer, 60 s runs:
+
+| | |
+|---|---|
+| Chrome, Firefox (OpenH264), Safari's engine | every profile shown at the camera's full frame rate, no lost pictures |
+| first picture after the viewer is let in | about 2 s |
+| camera clock to viewer screen | about 50 ms over TCP and UDP (plus the camera's own encode delay, often 100-300 ms) |
+| camera stream paused 5 s | one 5 s freeze, then on with no reconnect |
+| camera server restarted (3 s down) | picture back about 8 s after it went (back-off 1 + 2 + 4 s) |
+| memory of the whole seat (x86) | the SDK process about 85 MB and the core's about 125 MB; while the explicit-content check's models are loaded the SDK process holds about 390 MB (about 570 MB at its peak while they load) |
+| high profile with two B-frames per P-frame | before: 2 pictures a second and a keyframe ask on nearly every picture; now 16 of 25 a second, smooth |
+
 ## Keep it running
 
 The example writes `<state>/health.json` every 5 seconds (`ok`, `joined`, `host`, `people`, `pictures`,
