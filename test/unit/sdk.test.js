@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { Meeting, ACTIONS, agentName, lineMatches, agentUrl, roomOf, toWav } from '../../src/index.js';
-import { candidates } from '../../src/browser.js';
+import { candidates, shmFlags, SHM_MIN_BYTES } from '../../src/browser.js';
 
 function fakeTransport(answers = {}) {
   const calls = [];
@@ -127,6 +127,15 @@ test('helpers: agent address, room, WAV, browser order', () => {
   assert.equal(w.length, 48);
   assert.deepEqual(candidates({ GIFOS_CHROME: '/x' }).map((c) => c.name), ['GIFOS_CHROME']);
   assert.deepEqual(candidates({}, 'linux', () => false, '/pw').map((c) => c.name), ['Playwright Chromium']);
+});
+
+test('shared memory stays on /dev/shm when it is a RAM disk with room (not temp files on an SD card)', () => {
+  const big = () => ({ bsize: 4096, bavail: SHM_MIN_BYTES / 4096 });
+  assert.deepEqual(shmFlags('linux', big), { ignoreDefaultArgs: ['--disable-dev-shm-usage'] });
+  assert.deepEqual(shmFlags('linux', () => ({ bsize: 4096, bavail: 64 * 256 })), {});       // a container's 64 MB /dev/shm
+  assert.deepEqual(shmFlags('linux', () => { throw new Error('ENOENT'); }), {});            // no /dev/shm
+  assert.deepEqual(shmFlags('darwin', big), {});
+  assert.deepEqual(shmFlags('win32', big), {});
 });
 
 test('join() drives a Playwright chromium the caller hands it', async () => {

@@ -22,6 +22,19 @@ export function candidates(env = process.env, platform = process.platform, exist
   return out;
 }
 
+// Chromium's shared memory (every video frame and sound buffer between its processes) lives in /dev/shm, a RAM disk.
+// Playwright launches it with --disable-dev-shm-usage, made for containers whose /dev/shm is only 64 MB: the shared
+// memory then goes to files in the temp folder. On a small computer whose temp folder is on an SD card or eMMC, the
+// kernel keeps writing those pages to the card (MB/s with a film playing) and the browser waits on the card: the
+// meeting's sound and picture stop for seconds at a time. Keep /dev/shm whenever it is a real RAM disk with room.
+export const SHM_MIN_BYTES = 512 * 1024 * 1024;
+export function shmFlags(platform = process.platform, statfs = (p) => fs.statfsSync(p)) {
+  if (platform !== 'linux') return {};
+  let st = null;
+  try { st = statfs('/dev/shm'); } catch (e) { return {}; }
+  return st && st.bsize * st.bavail >= SHM_MIN_BYTES ? { ignoreDefaultArgs: ['--disable-dev-shm-usage'] } : {};
+}
+
 export async function launch(chromium, profileDir, opts = {}) {
   let bundled = '';
   try { const p = chromium.executablePath(); if (p && fs.existsSync(p)) bundled = p; } catch (e) {}
@@ -40,6 +53,7 @@ export async function launch(chromium, profileDir, opts = {}) {
         '--disable-renderer-backgrounding',
         '--disable-backgrounding-occluded-windows',
       ].concat(opts.args || []),
+      ...shmFlags(),
     };
     if (c.channel) o.channel = c.channel;
     if (c.executablePath) o.executablePath = c.executablePath;
