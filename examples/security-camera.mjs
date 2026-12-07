@@ -7,6 +7,9 @@
 //   GIFOS_CORE_MODE=1 GIFOS_HOST_PASSWORD=... GIFOS_ROOM_PASSWORD=... node security-camera.mjs <room>
 //        [--site https://gifos.app] [--state ./state] [--name "Porch (Sam's camera)"]
 //        [--file test.h264 [--fps 15]]        play a raw H.264 file instead of the camera (a test)
+//        [--rtsp rtsp://user:pass@cam/path]   an IP camera's RTSP stream (H.264), passed on with no re-encode;
+//           [--rtsp-transport tcp|udp|auto] [--rtsp-audio]   the URL can also come from GIFOS_RTSP_URL (keeps the
+//           camera's password out of the process list); --rtsp-audio carries the camera's G.711 sound
 //        [-- <encoder command ...>]           the encoder, writing Annex B H.264 to stdout. Default (Raspberry Pi):
 //           rpicam-vid -t 0 -n --codec h264 --inline --intra 15 --profile baseline --level 4 --width 1280 --height 720
 //                      --framerate 15 -b 1200000 -o -
@@ -21,7 +24,7 @@
 // supervisor starts it on the new release.
 import fs from 'node:fs';
 import path from 'node:path';
-import { join, watchSite, h264File, h264Process, pipeCamera } from '../src/index.js';   // in your own project: from '@gifos-app/agent'
+import { join, watchSite, h264File, h264Process, pipeCamera, rtspCamera } from '../src/index.js';   // in your own project: from '@gifos-app/agent'
 
 const argv = process.argv.slice(2);
 const dd = argv.indexOf('--');
@@ -44,8 +47,12 @@ const fail = (m) => { log('fatal', { m }); writeJson(path.join(STATE, 'health.js
 
 const ENCODER = dd >= 0 ? argv.slice(dd + 1) : ['rpicam-vid', '-t', '0', '-n', '--codec', 'h264', '--inline', '--intra', '15', '--profile', 'baseline',
   '--level', '4', '--width', '1280', '--height', '720', '--framerate', '15', '-b', '1200000', '-o', '-'];
-const source = opt('file') ? h264File(path.resolve(opt('file')), { fps: +opt('fps', 15) }) : h264Process(ENCODER[0], ENCODER.slice(1), { onStderr: () => {} });
-source.on('exit', (x) => fail('the encoder stopped: ' + JSON.stringify(x)));
+const RTSP = opt('rtsp', process.env.GIFOS_RTSP_URL || '');
+let stopping = false;
+// an RTSP camera reconnects on its own (backoff 1..30 s) and only ends when stopped or when it sends no H.264
+const source = RTSP ? rtspCamera(RTSP, { transport: opt('rtsp-transport', 'tcp'), audio: own.includes('--rtsp-audio'), log: (m) => log('rtsp', { m }) })
+  : opt('file') ? h264File(path.resolve(opt('file')), { fps: +opt('fps', 15) }) : h264Process(ENCODER[0], ENCODER.slice(1), { onStderr: () => {} });
+source.on('exit', (x) => { if (!stopping) fail('the camera source stopped: ' + JSON.stringify(x)); });
 
 const meet = await join(SITE + '/meet#room=' + encodeURIComponent(room), {
   name: NAME,
@@ -59,8 +66,20 @@ const meet = await join(SITE + '/meet#room=' + encodeURIComponent(room), {
 log('joined', { link: meet.link });
 const feed = await pipeCamera(meet, source);   // No blur: the camera consents to clear video
 log('camera', { on: true });
+if (RTSP && own.includes('--rtsp-audio')) {          // the camera's G.711 sound on the seat's voice (8 kHz, sent in 100 ms pieces)
+  const out = await meet.audio.out.open({ rate: 8000 });
+  let pend = [], n = 0;
+  source.on('audio', ({ pcm }) => {
+    pend.push(pcm); n += pcm.length;
+    if (n < 800) return;
+    const all = new Int16Array(n); let o = 0;
+    for (const p of pend) { all.set(p, o); o += p.length; }
+    pend = []; n = 0;
+    out.write(all).catch(() => {});
+  });
+}
 
-watchSite(SITE, ({ to }) => { log('site.update', { to }); feed.stop().then(() => meet.leave()).finally(() => process.exit(0)); }, { everyMs: 5 * 60 * 1000 });
+watchSite(SITE, ({ to }) => { log('site.update', { to }); stopping = true; feed.stop().then(() => meet.leave()).finally(() => process.exit(0)); }, { everyMs: 5 * 60 * 1000 });
 meet.on('left', (d) => fail('left the meeting: ' + JSON.stringify(d || {})));
 
 let hostedAt = Date.now();
@@ -69,11 +88,14 @@ setInterval(async () => {
   const f = feed.stats();
   if (st && st.joined && st.me && st.me.admin) hostedAt = Date.now();
   const health = { t: Date.now(), ok: true, joined: !!(st && st.joined), host: !!(st && st.me && st.me.admin), people: st && st.people ? st.people.length : 0, pictures: f.aus, bytes: f.bytes, keyframeAsks: f.asks, lastPictureMsAgo: f.lastAuAt ? Date.now() - f.lastAuAt : null };
+  if (source.stats) { health.rtsp = source.stats(); if (health.rtsp.problem) health.problem = health.rtsp.problem; }   // e.g. B-frames, a refused password
   writeJson(path.join(STATE, 'health.json'), health);
   if (Date.now() - hostedAt > 120000) fail('not hosting the room');
-  if (Date.now() - (f.lastAuAt || f.startedAt) > 30000) fail('no picture from the encoder for 30 s');
+  // an RTSP camera that reboots is waited for (the source reconnects): 5 min; an encoder pipe: 30 s
+  const noPicMs = RTSP ? 300000 : 30000;
+  if (Date.now() - (f.lastAuAt || f.startedAt) > noPicMs) fail('no picture from the camera for ' + noPicMs / 1000 + ' s');
 }, 5000);
 
-const bye = async () => { await feed.stop().catch(() => {}); await meet.leave().catch(() => {}); process.exit(0); };
+const bye = async () => { stopping = true; await feed.stop().catch(() => {}); await meet.leave().catch(() => {}); process.exit(0); };
 process.on('SIGINT', bye);
 process.on('SIGTERM', bye);
