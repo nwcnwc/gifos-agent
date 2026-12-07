@@ -9,9 +9,10 @@ import { CORE_MODE } from '../../src/flags.js';
 const gate = { skip: !CORE_MODE && 'core mode is off (src/flags.js CORE_MODE)' };
 const KEY = testKey();
 
+// The host reads files.json at the site root URL, as js/core/node.js loadSite does (the signed bytes come from the folder).
 const HOST = (tag) => `
 module.exports = {
-  async loadSite(origin, o) { const r = await o.fetch(new URL('/js/core/files.json', origin).href);   // as js/core/node.js: from the site root URL, the signed bytes come from the folder return { id: '${tag}', files: await r.json() }; },
+  async loadSite(origin, o) { const r = await o.fetch(new URL('/js/core/files.json', origin).href); return { id: '${tag}', files: await r.json() }; },
   createMeeting(opts) {
     const agent = { version: 1, on() {}, async call(name) {
       if (name === 'state') return { ok: true, state: { joined: true, tag: '${tag}', release: opts.release } };
