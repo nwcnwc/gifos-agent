@@ -94,6 +94,30 @@ test('depacketizer: STAP-B / MTAP / FU-B are dropped (counted) and break their p
   assert.equal(aus.length, 1, 'an IDR starts the stream (no parameter sets known: handed on as is)');
 });
 
+test('depacketizer: B-frames (pictures out of display order) are left out; a referenced one stops pictures until the next IDR', () => {
+  const pic = (i, hdr) => { const b = Buffer.alloc(300, i); b[0] = hdr; b.writeUInt32BE(i, 1); return [b]; };
+  // decode order of IBBP with non-reference Bs (nal_ref_idc 0): I0 P3 B1 B2 P6 B4 B5 ... IDR every 12 (display index * 3000)
+  const units = [];
+  for (let g = 0; g < 2; g++) {
+    const o = g * 12;
+    units.push([o * 3000, pic(o, 0x65)]);
+    for (let p = 3; p <= 9; p += 3) { units.push([(o + p) * 3000, pic(o + p, 0x41)]); units.push([(o + p - 2) * 3000, pic(o + p - 2, 0x01)]); units.push([(o + p - 1) * 3000, pic(o + p - 1, 0x01)]); }
+  }
+  const { aus, d } = feed(units, { sprop: true });
+  assert.deepEqual(aus.map((a) => a.ts / 3000), [0, 3, 6, 9, 12, 15, 18, 21], 'only I and P pictures, in display order');
+  assert.equal(d.stats().reordered, 12); assert.equal(d.stats().reorderedRef, 0); assert.equal(d.stats().dropped, 0);
+  // a B-pyramid: the first B of each pair is a reference (nal_ref_idc 2): it and what follows wait for the next IDR
+  const u2 = [];
+  for (let g = 0; g < 2; g++) {
+    const o = g * 12;
+    u2.push([o * 3000, pic(o, 0x65)]);
+    for (let p = 3; p <= 9; p += 3) { u2.push([(o + p) * 3000, pic(o + p, 0x41)]); u2.push([(o + p - 1) * 3000, pic(o + p - 1, 0x41)]); u2.push([(o + p - 2) * 3000, pic(o + p - 2, 0x01)]); }
+  }
+  const r2 = feed(u2, { sprop: true });
+  assert.deepEqual(r2.aus.map((a) => a.ts / 3000), [0, 3, 12, 15], 'I, the P before the first reference B, then the next IDR');
+  assert.equal(r2.d.stats().reorderedRef, 2);
+});
+
 test('rtpClock: 32-bit wrap undone, spacing kept through a burst after a stall, never backwards, a jump anchors again', () => {
   const c = rtpClock(90000);
   const t0 = 1_000_000;
@@ -193,9 +217,9 @@ test("transport 'auto': a camera that refuses UDP (461) goes straight to TCP", a
   finally { await p.src.stop(); await cam.close(); }
 });
 
-test('a wrong password: clear error, growing backoff, no exit, no tight loop, the password never logged', async () => {
+test('a wrong password: clear error, slow growing backoff, no exit, no tight loop, the password never logged', async () => {
   const cam = await fakeCamera({ auth: 'digest', user: 'viewer', pass: 'right' });
-  const p = await play(cam, { url: cam.url('viewer:WrongSecret9'), backoffMs: 40 });
+  const p = await play(cam, { url: cam.url('viewer:WrongSecret9'), authBackoffMs: 40 });
   try {
     await until(() => p.ev.filter((e) => e[0] === 'reconnect').length >= 4);
     const r = p.ev.filter((e) => e[0] === 'reconnect').map((e) => e[1]);
@@ -203,6 +227,7 @@ test('a wrong password: clear error, growing backoff, no exit, no tight loop, th
     assert.deepEqual(r.slice(0, 4).map((x) => x.delayMs), [40, 80, 160, 320]);
     assert.ok(!p.ev.some((e) => e[0] === 'exit'));
     assert.ok(cam.conns <= 5, 'one connection per try');
+    assert.match(p.src.stats().problem, /refused the user name or password/);
     const all = p.logs.join('\n') + JSON.stringify(p.ev);
     assert.ok(!all.includes('WrongSecret9'), 'no password in logs or events');
   } finally { await p.src.stop(); await cam.close(); }
@@ -223,6 +248,23 @@ test('a dropped connection: reconnect, and the first picture after it is an IDR 
     assert.ok(after[0].ms > p.aus[before - 1].ms, 'capture time never goes back');
     assert.equal(p.src.stats().reconnects, 1);
     assert.equal(p.ev.find((e) => e[0] === 'reconnect')[1].delayMs, 50);
+  } finally { await p.src.stop(); await cam.close(); }
+});
+
+test('a camera that sends B-frames: they are left out, the rest goes on in order, and the camera owner is told once', async () => {
+  const cam = await fakeCamera({ bFrames: true, gop: 9 });
+  const p = await play(cam, { url: cam.url() });
+  const problems = []; p.src.on('problem', (x) => problems.push(x));
+  try {
+    await p.wait(12);
+    const idx = p.aus.map((a) => picIndex(a.au));
+    assert.ok(idx.every((i) => i % 9 % 3 !== 2), 'no B picture handed on: ' + idx.join(','));
+    for (let i = 1; i < idx.length; i++) assert.equal(idx[i], idx[i - 1] + (idx[i - 1] % 9 % 3 === 1 ? 2 : 1), 'every I and P picture, in order');
+    const st = p.src.stats();
+    assert.ok(st.bFrames >= 3); assert.equal(st.bFramesRef, 0); assert.equal(st.dropped, 0);
+    assert.match(st.problem, /B-frames/);
+    assert.equal(problems.length, 1); assert.equal(problems[0].kind, 'b-frames');
+    assert.equal(p.logs.filter((l) => /B-frames/.test(l)).length, 1, 'said once');
   } finally { await p.src.stop(); await cam.close(); }
 });
 

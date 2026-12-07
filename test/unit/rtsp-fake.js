@@ -43,7 +43,7 @@ export function rtp(pt, seq, ts, marker, payload, ssrc = 0x1234) {
 }
 
 // o: { user, pass, auth: 'digest'|'basic'|null, codec: 'H264'|'H265', fps (50), gop (10), udpSilent, startAt (picture
-//      index the stream starts at on each connection), audio (PCMU track), sprop (true) }
+//      index the stream starts at on each connection), audio (PCMU track), sprop (true), bFrames }
 export async function fakeCamera(o = {}) {
   const fps = o.fps || 50, gop = o.gop || 10;
   const nonce = crypto.randomBytes(8).toString('hex');
@@ -80,11 +80,16 @@ export async function fakeCamera(o = {}) {
       if (s.paused) return;
       const v = conn.tracks.video;
       if (!v) return;
-      const pk = packetize(picture(conn.i, gop));
+      // o.bFrames: every third picture of a GOP is a non-reference B-frame, stamped two pictures back (out of display order)
+      const isB = o.bFrames && conn.i % gop % 3 === 2;
+      let nals = picture(conn.i, gop);
+      if (isB) nals = nals.map((n) => { const c = Buffer.from(n); if ((c[0] & 0x1f) === 1) c[0] = 0x01; return c; });
+      const ts = isB ? (conn.ts - 2 * 90000 / fps) >>> 0 : conn.ts;
+      const pk = packetize(nals);
       pk.forEach((p, k) => {
         const seq = conn.seq; conn.seq = (conn.seq + 1) & 0xffff;
         if (s.dropNext && s.dropNext(conn.i, k, pk.length)) return;   // a lost packet
-        out(v, rtp(96, seq, conn.ts, k === pk.length - 1, p));
+        out(v, rtp(96, seq, ts, k === pk.length - 1, p));
       });
       conn.i++; conn.ts = (conn.ts + 90000 / fps) >>> 0;
       if (conn.tracks.audio) { out(conn.tracks.audio, rtp(0, conn.aseq++, conn.ats, false, Buffer.alloc(160, 0x00))); conn.ats += 160; }

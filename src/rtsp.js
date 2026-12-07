@@ -2,7 +2,7 @@
 // re-encode and no ffmpeg: this file speaks RTSP 1.0 and RTP itself, so a small board only carries the bytes.
 //
 //   rtspCamera(url, o) -> a source for pipeCamera (same shape as h264Process): { start(onAu), keyframe(), stop(), stats(),
-//                         on('exit'|'reconnect'|'connect'|'audio', fn) }
+//                         on('exit'|'reconnect'|'connect'|'audio'|'problem', fn) }
 //     url: rtsp://user:password@camera:554/path (user and password are optional; Basic and Digest auth are both spoken).
 //          The user name and password never reach a log, an event or an error: every URL there reads rtsp://***@host/...
 //     o.transport: 'tcp' (default: RTP inside the RTSP connection, through any firewall), 'udp' (RTP on its own ports,
@@ -21,8 +21,11 @@
 // clock (90 kHz, 32-bit wrap undone), anchored to wall time at the first picture and anchored again when they fall more
 // than o.driftMs (1000) behind it, never going backwards: pictures that arrive in a burst after a stall keep their spacing.
 // The session ends on a closed connection, an error, or a stall; a new one starts after 1, 2, 4 .. 30 s (back to 1 s
-// after a good minute). The source only ends when stop() is called ('exit' { code: 0, stopped: true }) or when the camera
-// sends no H.264 at all (H.265: 'exit' { error }, set the camera to H.264).
+// after a good minute). A refused user name or password waits 1, 2, 4 .. 10 min (many cameras lock a user out after a
+// few failed logins) and stays in stats().problem until a session plays. The source only ends when stop() is called ('exit' { code: 0, stopped: true }) or when the camera
+// sends no H.264 at all (H.265: 'exit' { error }, set the camera to H.264). A camera that sends B-frames keeps going
+// with them left out (see h264Depacketizer), says so once ('problem' { kind: 'b-frames', message }) and keeps it in
+// stats().problem for the camera's health line.
 //
 // keyframe() returns false: RTSP cannot ask a camera for a keyframe, so a viewer who lost the picture waits for the
 // camera's next one. Set the camera's I-frame interval to 1-2 s (docs/security-camera.md).
@@ -197,25 +200,37 @@ export function parseRtp(b) {
 // A sequence gap breaks the picture it falls in and the next one, and nothing is handed out until a whole IDR comes;
 // reset() (a new session) does the same. IDRs without parameter sets get the newest SPS / PPS seen (the stream's own, else
 // the ones given by setParams: the SDP's).
+// A picture whose RTP timestamp is earlier than one already handed on (a B-frame: the camera sends pictures out of
+// display order) is left out: a browser's WebRTC decoder takes pictures only in display order and asks for a new keyframe
+// at the first one that is not (every picture up to the next IDR is then lost, and the viewer sees ~1 picture a second).
+// Without them the stream is the camera's I and P pictures, whole. One that other pictures refer to (nal_ref_idc > 0,
+// a 'B-pyramid') also stops the stream until the next IDR, since what follows may need it. Counted in reordered /
+// reorderedRef: the camera's B-frames should be turned off (docs/security-camera.md).
 export function h264Depacketizer(onAu) {
-  let expect = null, curTs = null, nals = [], broken = false, needIdr = true, fu = null, size = 0;
+  let expect = null, curTs = null, nals = [], broken = false, needIdr = true, fu = null, size = 0, lastTs = null;
   let sps = null, pps = null;
-  const st = { packets: 0, lost: 0, pictures: 0, idrs: 0, dropped: 0, unsupported: 0, late: 0 };
+  const st = { packets: 0, lost: 0, pictures: 0, idrs: 0, dropped: 0, unsupported: 0, late: 0, reordered: 0, reorderedRef: 0 };
   const finish = () => {
     if (curTs === null) return;
     const list = nals, ts = curTs, bad = broken || fu !== null;
     nals = []; curTs = null; broken = false; fu = null; size = 0;
     if (!list.length) return;
     if (bad) { st.dropped++; needIdr = true; return; }
-    let idr = false, hasSps = false, hasPps = false;
+    let idr = false, hasSps = false, hasPps = false, ref = 0;
     for (const n of list) {
       const t = nalType(n[0]);
       if (t === 5) idr = true;
       else if (t === 7) { hasSps = true; sps = n; }
       else if (t === 8) { hasPps = true; pps = n; }
+      if (t >= 1 && t <= 5) ref |= (n[0] >> 5) & 3;
+    }
+    if (!idr && lastTs !== null && ((ts - lastTs) | 0) < 0) {   // out of display order: a B-frame
+      st.reordered++;
+      if (ref) { st.reorderedRef++; needIdr = true; }
+      return;
     }
     if (needIdr && !idr) { st.dropped++; return; }
-    needIdr = false;
+    needIdr = false; lastTs = ts;
     if (idr) {
       if (!hasPps && pps) list.unshift(pps);
       if (!hasSps && sps) list.unshift(sps);
@@ -229,7 +244,7 @@ export function h264Depacketizer(onAu) {
     stats: () => ({ ...st }),
     setParams(s, p) { if (s) sps = s; if (p) pps = p; },
     params: () => ({ sps, pps }),
-    reset() { expect = null; curTs = null; nals = []; broken = false; fu = null; size = 0; needIdr = true; },
+    reset() { expect = null; curTs = null; nals = []; broken = false; fu = null; size = 0; needIdr = true; lastTs = null; },
     push(p) {
       st.packets++;
       if (expect !== null && p.seq !== expect) {
@@ -445,6 +460,8 @@ export function rtspCamera(url, o = {}) {
     requestMs: o.requestMs || 10000,
     backoffMs: o.backoffMs || 1000,
     maxBackoffMs: o.maxBackoffMs || 30000,
+    authBackoffMs: o.authBackoffMs || 60000,      // a refused password: slow, since many cameras lock the user out after a few
+    maxAuthBackoffMs: o.maxAuthBackoffMs || 600000,
     goodMs: o.goodMs || 60000,
     keepaliveMs: o.keepaliveMs || 0,
   };
@@ -453,7 +470,7 @@ export function rtspCamera(url, o = {}) {
   const ev = new EventEmitter();
   const st = { packets: 0, bytes: 0, lost: 0, pictures: 0, idrs: 0, dropped: 0, unsupported: 0, reconnects: 0, sessions: 0,
     lastPictureAt: 0, connectedAt: 0, transport: null, codec: null, profile: null, level: null, width: 0, height: 0, audio: null,
-    audioPackets: 0, lastError: null, clockAnchors: 0, bFrames: 0 };
+    audioPackets: 0, lastError: null, clockAnchors: 0, bFrames: 0, bFramesRef: 0, problem: null };
   let onAu = null, stopped = false, sess = null, sleeper = null, udpOff = false, started = false;
   const clock = rtpClock(90000, { driftMs: o.driftMs, aheadMs: o.aheadMs });
   let aclock = null, warnedB = false, lastSps = null;
@@ -465,7 +482,6 @@ export function rtspCamera(url, o = {}) {
     const ms = clock.ms(ts32, now);
     const cs = clock.stats();
     st.clockAnchors = cs.anchors;
-    if (cs.backwards && !warnedB) { warnedB = true; st.bFrames = cs.backwards; say('the camera sends B-frames (pictures out of order): turn them off in the camera (most cameras never send them)'); }
     st.pictures++; st.lastPictureAt = now;
     if (idr) {
       st.idrs++;
@@ -474,7 +490,11 @@ export function rtspCamera(url, o = {}) {
     }
     if (onAu) onAu(au, ms);
   });
-  const sync = () => { const d = depack.stats(); st.lost = d.lost; st.dropped = d.dropped; st.unsupported = d.unsupported; };
+  const B_FRAMES = "the camera sends B-frames (pictures out of display order), which viewers' browsers cannot show: they are left out, so viewers see fewer pictures a second. Turn B-frames off in the camera's video settings (a 'B-frame' or 'GOP' setting set to 0, or the H.264 profile set to Baseline)";
+  const sync = () => {
+    const d = depack.stats(); st.lost = d.lost; st.dropped = d.dropped; st.unsupported = d.unsupported; st.bFrames = d.reordered; st.bFramesRef = d.reorderedRef;
+    if (d.reordered && !warnedB) { warnedB = true; st.problem = B_FRAMES; say(B_FRAMES); ev.emit('problem', { kind: 'b-frames', message: B_FRAMES }); }
+  };
 
   async function session(tr) {
     const s = { tr, conn: null, udp: [], timers: [], ended: false, auth: null, sessionId: null, timeout: 60, lastVideoAt: 0, playAt: 0, goodSince: 0, gotRtp: false };
@@ -591,6 +611,7 @@ export function rtspCamera(url, o = {}) {
       if (play.status !== 200) throw new RtspError('PLAY: ' + play.status + ' ' + play.reason, 'play');
       s.playAt = Date.now();
       st.connectedAt = s.playAt; st.transport = tr; st.sessions++;
+      authOk();
       say('playing ' + U.plain + ' over ' + tr.toUpperCase() + ' (session timeout ' + s.timeout + ' s)');
       ev.emit('connect', { transport: tr, url: U.plain });
       const rr = (t) => {                                     // open the NAT path and tell the camera we are here
@@ -617,10 +638,12 @@ export function rtspCamera(url, o = {}) {
     const why = await done;
     return { why, goodMs: s.goodSince ? Date.now() - s.goodSince : 0 };
   }
+  let authOk = () => {};
   const redactFree = (u) => { try { return parseRtspUrl(u).plain; } catch (e) { return U.plain; } };
 
   async function loop() {
-    let attempt = 0;
+    let attempt = 0, authAttempt = 0;
+    authOk = () => { authAttempt = 0; if (st.problem && /password/.test(st.problem)) st.problem = warnedB ? B_FRAMES : null; };
     while (!stopped) {
       const tr = opt.transport === 'auto' ? (udpOff ? 'tcp' : 'udp') : opt.transport;
       const { why, goodMs } = await session(tr);
@@ -633,6 +656,10 @@ export function rtspCamera(url, o = {}) {
       if (opt.transport === 'auto' && tr === 'udp' && (e.kind === 'udp-silent' || e.kind === 'udp-refused' || e.kind === 'udp')) {
         udpOff = true; delay = 0;
         say('UDP: ' + e.message + '; TCP from now on');
+      } else if (e.kind === 'auth') {
+        delay = Math.min(opt.maxAuthBackoffMs, opt.authBackoffMs * 2 ** authAttempt);
+        authAttempt++;
+        st.problem = e.message + ': check the user name and password in the camera URL';
       } else {
         if (goodMs >= opt.goodMs) attempt = 0;
         delay = Math.min(opt.maxBackoffMs, opt.backoffMs * 2 ** attempt);
@@ -640,7 +667,7 @@ export function rtspCamera(url, o = {}) {
       }
       st.reconnects++;
       say('session ended (' + e.message + '); again in ' + delay + ' ms');
-      ev.emit('reconnect', { reason: e.message, kind: e.kind, delayMs: delay, attempt, transport: tr });
+      ev.emit('reconnect', { reason: e.message, kind: e.kind, delayMs: delay, attempt: e.kind === 'auth' ? authAttempt : attempt, transport: tr });
       if (delay) await new Promise((r) => { const t = setTimeout(r, delay); sleeper = () => { clearTimeout(t); r(); }; });
       sleeper = null;
     }
