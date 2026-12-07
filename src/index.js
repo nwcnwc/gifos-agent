@@ -15,8 +15,9 @@ import { toWav, toPcm16 } from './audio.js';
 import { siteVersion, watchSite, compareVersions } from './site.js';
 import { hostKey, hostLink } from './host.js';
 import { accessUnits, h264File, h264Process, pipeCamera } from './h264.js';
+import { rtspCamera } from './rtsp.js';
 
-export { Meeting, agentName, lineMatches, PROTOCOL, EVENTS, ACTIONS, toWav, toPcm16, playwrightTransport, coreTransport, GIFOS_CORE_KEYS, MIN_CORE_BUILD, signedBytes, fetchSignedCore, CORE_MODE, siteVersion, watchSite, compareVersions, hostKey, hostLink, accessUnits, h264File, h264Process, pipeCamera };
+export { Meeting, agentName, lineMatches, PROTOCOL, EVENTS, ACTIONS, toWav, toPcm16, playwrightTransport, coreTransport, GIFOS_CORE_KEYS, MIN_CORE_BUILD, signedBytes, fetchSignedCore, CORE_MODE, siteVersion, watchSite, compareVersions, hostKey, hostLink, accessUnits, h264File, h264Process, pipeCamera, rtspCamera };
 
 // The page address in agent mode. A hash that already carries meeting fields (#room=room) gets agent=1 too.
 export function agentUrl(link) {
