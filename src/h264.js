@@ -115,14 +115,43 @@ export function h264File(file, o = {}) {
 }
 
 // Open the seat's H.264 camera and feed it from a source. o: { blur (0 = No blur, the default) }.
+// THE CAMERA OUTLIVES A REJOIN. A core seat follows the site by itself: a new release (or a freeze resume) moves it into a
+// new core process, and the old seat's camera port ends with it ('rejoined'). The source keeps running (an encoder is never
+// restarted for it): the camera opens again on the seat that came back, asks the source for a keyframe so the new links
+// start at once, and pictures that arrive while it reopens are dropped (st.dropped). stats().reopens counts the moves.
 export async function pipeCamera(meet, source, o = {}) {
-  const cam = await meet.video.out.open({ codec: 'h264', blur: o.blur === undefined ? 0 : o.blur });
-  const st = { aus: 0, bytes: 0, asks: 0, startedAt: Date.now(), lastAuAt: 0 };
-  const off = cam.onKeyframe(() => { st.asks++; try { source.keyframe(); } catch (e) {} });
-  source.start((au, ms) => { st.aus++; st.bytes += au.length; st.lastAuAt = Date.now(); cam.write(au, ms); });
+  const blur = o.blur === undefined ? 0 : o.blur;
+  const st = { aus: 0, bytes: 0, asks: 0, dropped: 0, reopens: 0, startedAt: Date.now(), lastAuAt: 0 };
+  let cam = null, offKf = null, stopped = false, opening = null;
+  const open = async () => {
+    const c = await meet.video.out.open({ codec: 'h264', blur });
+    if (offKf) offKf();
+    offKf = c.onKeyframe(() => { st.asks++; try { source.keyframe(); } catch (e) {} });
+    cam = c;
+    return c;
+  };
+  await open();
+  const offRejoin = meet.on('rejoined', () => {
+    if (stopped) return;
+    cam = null;
+    opening = (async () => {
+      for (let i = 0; i < 5 && !stopped; i++) {
+        try { await open(); st.reopens++; try { source.keyframe(); } catch (e) {} return; } catch (e) { await new Promise((r) => setTimeout(r, 1000)); }
+      }
+    })().finally(() => { opening = null; });
+  });
+  source.start((au, ms) => {
+    st.aus++; st.bytes += au.length; st.lastAuAt = Date.now();
+    if (cam) cam.write(au, ms); else st.dropped++;
+  });
   return {
-    cam,
+    get cam() { return cam; },
     stats: () => ({ ...st }),
-    async stop() { off(); try { source.stop(); } catch (e) {} await cam.close().catch(() => {}); },
+    async stop() {
+      stopped = true; offRejoin(); if (offKf) offKf();
+      try { source.stop(); } catch (e) {}
+      if (opening) await opening.catch(() => {});
+      if (cam) await cam.close().catch(() => {});
+    },
   };
 }
