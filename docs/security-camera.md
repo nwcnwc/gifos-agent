@@ -44,6 +44,12 @@ suspect) needs about 450 MB more, so on a board with less than about 1 GB of mem
 picture is then held until the first model sees it clean again. A Pi Zero 2 W (512 MB) therefore runs the check with the
 first model only; a Pi 4 with 2 GB or more runs both.
 
+Use a 64-bit OS. On a 32-bit one (a Pi 4 on 32-bit Raspberry Pi OS: armhf) there is no native ONNX Runtime, so the check
+runs on the WebAssembly build. Measured on a Pi 4 (2 GB free): the camera burst to a full core and about 750 MB every
+minute or so, and its first look had still not passed after 6 minutes, so viewers saw only the held grey picture. The
+same camera on a 64-bit Pi 5 (native ONNX Runtime and ffmpeg): viewers saw the camera clear 1.7 s after joining
+(640x360, 14 fps); the seat used a median 8% of one core (bursts to half a core while it looks) and about 650 MB.
+
 ## Viewers
 
 Any browser that decodes H.264 sees the picture: Chrome, Edge, Safari on a Mac, iPhone and iPad, and Firefox (it
