@@ -4,7 +4,7 @@
 //   - a PRIVATE camera (a security camera): a hosted meeting with a room password. Viewers open the link, type the
 //     password and see the camera clear (a hosted room with a password, its host present, the camera's own No blur).
 //   - a camera CHANNEL (--cast): a broadcast on the Stage for anyone with the link, no room password. With a paid
-//     plan or pass (--credentials) the Stage may be clear: each viewer taps the blurred Stage once to see it clear.
+//     plan or pass (--credentials) the Stage may be clear: a first-time viewer taps once to hear it and see it clear (tap = sound + clear choice).
 //     --listed keeps the room's gifos.tv listing live while the camera hosts it (list it once with Publish to GifOS.tv
 //     or the listing tool; that gives the address).
 // Viewers need no camera of their own either way.

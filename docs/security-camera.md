@@ -183,7 +183,7 @@ CAMERA_NAME=Porch (Sam's camera)
 ```
 
 A camera channel (a broadcast on the Stage anyone with the link can watch; with a plan or pass that carries a clear
-Stage, each viewer taps the blurred Stage once to see it clear; `--listed` keeps its gifos.tv listing live) leaves out
+Stage, a first-time viewer of the gifos.tv channel taps once: that one tap turns the sound on and, where the room allows a viewer-tap clear, shows the Stage clear (the viewer's own explicit-content check still runs and can blur it; a host's Blur for all, or a room with no clear right, keeps it blurred and only the sound comes on); `--listed` keeps its gifos.tv listing live) leaves out
 the room password and adds:
 
 ```ini
