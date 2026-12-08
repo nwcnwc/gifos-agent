@@ -11,5 +11,6 @@ let seen = null;
 (async () => { for await (const f of eye) seen = await look(f.jpeg); })();   // what Sam is doing now
 for await (const line of meet.lines({ toMe: true, trusted: true })) {
   const reply = await think(line.text, seen);
-  for await (const c of avatar(reply)) { await cam.write(c.frame); await mouth.write(c.pcm); }   // lips in sync with voice
+  // lips in sync with voice; c.text (the words this chunk says) becomes Nia's transcript line once it has sounded
+  for await (const c of avatar(reply)) { await cam.write(c.frame); await mouth.write(c.pcm, { text: c.text }); }
 }
