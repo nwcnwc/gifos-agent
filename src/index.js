@@ -10,14 +10,13 @@ import { playwrightTransport } from './transport-playwright.js';
 import { coreTransport } from './transport-core.js';
 import { GIFOS_CORE_KEYS, MIN_CORE_BUILD, signedBytes, fetchSignedCore } from './core-trust.js';
 import { kokoroTts } from './tts.js';
-import { CORE_MODE, CORE_MODE_OFF } from './flags.js';
 import { toWav, toPcm16 } from './audio.js';
 import { siteVersion, watchSite, compareVersions } from './site.js';
 import { hostKey, hostLink } from './host.js';
 import { accessUnits, h264File, h264Process, pipeCamera } from './h264.js';
 import { rtspCamera } from './rtsp.js';
 
-export { Meeting, agentName, lineMatches, PROTOCOL, EVENTS, ACTIONS, toWav, toPcm16, playwrightTransport, coreTransport, GIFOS_CORE_KEYS, MIN_CORE_BUILD, signedBytes, fetchSignedCore, CORE_MODE, siteVersion, watchSite, compareVersions, hostKey, hostLink, accessUnits, h264File, h264Process, pipeCamera, rtspCamera };
+export { Meeting, agentName, lineMatches, PROTOCOL, EVENTS, ACTIONS, toWav, toPcm16, playwrightTransport, coreTransport, GIFOS_CORE_KEYS, MIN_CORE_BUILD, signedBytes, fetchSignedCore, siteVersion, watchSite, compareVersions, hostKey, hostLink, accessUnits, h264File, h264Process, pipeCamera, rtspCamera };
 
 // The page address in agent mode. A hash that already carries meeting fields (#room=room) gets agent=1 too.
 export function agentUrl(link) {
@@ -80,7 +79,6 @@ function seated(meet, ms) {
 // signed /versions/<x>/ folder), the release the meeting's people run; edge: true starts it on the site root (the edge
 // build). Sent to the door (a password change, a ban), it emits 'left' { reason }.
 export async function join(url, opts = {}) {
-  if (opts.core && !CORE_MODE) throw new Error(CORE_MODE_OFF);
   const name = agentName(opts.name, opts.owner);
   let store = {};
   if (opts.camera && opts.camera !== 'h264') throw new Error("camera is 'h264' (an H.264 encoder's output), the only encoded camera a core seat takes.");

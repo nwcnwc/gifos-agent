@@ -28,7 +28,7 @@ Two rules now hold. The first is the boundary; the second limits the damage if t
 - Any site may serve a signed core (a mirror, a self-hosted relay): trust comes from the signature, not the origin.
 - An unsigned site, a bad signature or a changed file fails the join with one plain sentence, for example
   "This site's GifOS core is not signed by GifOS, so it will not run on this computer. Join without { core: true }
-  to use a browser instead." Core mode stays opt-in (`core: true`).
+  to use a browser instead." A seat runs the core only when the operator asks for it (`core: true`).
 - The operator (never the link) can trust another key with `join(url, { core: true, coreKeys: [base64 key] })`, for
   a self-built core or a test. It replaces the pinned list.
 - Replay: the SDK pins a minimum build (`MIN_CORE_BUILD`, 0.9.28 now) and refuses an older signed core.

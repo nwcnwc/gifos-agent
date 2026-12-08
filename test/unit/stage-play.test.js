@@ -45,7 +45,7 @@ test('join: listed and roomPassword need hostPassword; an H.264 camera needs cor
   await assert.rejects(join('https://gifos.app/cast#room=demo-room', { name: "TV (Sam's assistant)", listed: 'https://gifos.tv/x' }), /listed needs hostPassword/);
   await assert.rejects(join('https://gifos.app/meet#room=demo-room', { name: "Cam (Sam's assistant)", roomPassword: 'pw' }), /roomPassword needs hostPassword/);
   await assert.rejects(join('https://gifos.app/meet#room=demo-room', { name: "Cam (Sam's assistant)", camera: 'h264' }), /needs core mode/);
-  await assert.rejects(join('https://gifos.app/meet#room=demo-room', { name: "Cam (Sam's assistant)", camera: 'vp8', core: true }), /camera is 'h264'|core mode is off|GIFOS_CORE_MODE/i);
+  await assert.rejects(join('https://gifos.app/meet#room=demo-room', { name: "Cam (Sam's assistant)", camera: 'vp8', core: true }), /camera is 'h264'/i);
 });
 
 function playTransport(script) {

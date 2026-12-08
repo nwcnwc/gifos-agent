@@ -6,10 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { coreTransport, Meeting } from '../../src/index.js';
 import { signSite, testKey } from './signed-site.js';
-import { CORE_MODE } from '../../src/flags.js';
 
-// Skip-gated on CORE_MODE (src/flags.js); core-off.test.js skips itself when it is on.
-const gate = { skip: !CORE_MODE && 'core mode is off (src/flags.js CORE_MODE)' };
 
 // A stand-in for the site's Node host: one participant whose agent answers state/chat and emits events.
 const HOST = `
@@ -44,7 +41,7 @@ function fakeFetch(files) {
 }
 const KEY = testKey();
 
-test('core transport: host from the site, contract carried, profile kept', gate, async () => {
+test('core transport: host from the site, contract carried, profile kept', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gifos-agent-core-'));
   const fetch = fakeFetch(signSite({ 'js/core/node.js': HOST, 'js/core/files.json': '{"core":[]}' }, KEY));
   const t = await coreTransport('https://example.test/run.html#room=abc&agent=1', { name: 'Ada (Sam’s assistant)', profile: dir, fetch, coreKeys: [KEY.pub], noWebrtc: true });
@@ -62,7 +59,7 @@ test('core transport: host from the site, contract carried, profile kept', gate,
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('core transport: a site without the core says so', gate, async () => {
+test('core transport: a site without the core says so', async () => {
   const fetch = fakeFetch({});
   await assert.rejects(coreTransport('https://old.example.test/meet#room=abc', { name: 'A (B’s assistant)', fetch, coreKeys: [KEY.pub] }), /no GifOS core for agents/);
 });
@@ -92,7 +89,7 @@ module.exports = {
   },
 };`;
 
-test('core transport: an update reload starts the signed core again, same session, and says rejoined', gate, async () => {
+test('core transport: an update reload starts the signed core again, same session, and says rejoined', async () => {
   const fetch = fakeFetch(signSite({ 'js/core/node.js': RELOAD_HOST, 'js/core/files.json': '{"core":[]}' }, KEY, { build: '0.9.28.5' }));
   const t = await coreTransport('https://example.test/run.html#room=abc&agent=1', { name: 'Ada (Sam’s assistant)', fetch, coreKeys: [KEY.pub], noWebrtc: true });
   const meet = new Meeting(t);
@@ -113,7 +110,7 @@ test('core transport: an update reload starts the signed core again, same sessio
   await meet.leave();
 });
 
-test('core transport: sent to the door, the seat ends with left and its reason', gate, async () => {
+test('core transport: sent to the door, the seat ends with left and its reason', async () => {
   const fetch = fakeFetch(signSite({ 'js/core/node.js': RELOAD_HOST, 'js/core/files.json': '{"core":[]}' }, KEY));
   const t = await coreTransport('https://example.test/run.html#room=abc&agent=1', { name: 'Ada (Sam’s assistant)', fetch, coreKeys: [KEY.pub], noWebrtc: true, followReleases: false });
   const meet = new Meeting(t);
@@ -127,7 +124,7 @@ test('core transport: sent to the door, the seat ends with left and its reason',
   await assert.rejects(meet.state(), /closed/);
 });
 
-test('core transport: too old for the relay restarts too; a restart loop ends the seat', gate, async () => {
+test('core transport: too old for the relay restarts too; a restart loop ends the seat', async () => {
   const fetch = fakeFetch(signSite({ 'js/core/node.js': RELOAD_HOST, 'js/core/files.json': '{"core":[]}' }, KEY));
   const t = await coreTransport('https://example.test/run.html#room=abc&agent=1', { name: 'Ada (Sam’s assistant)', fetch, coreKeys: [KEY.pub], noWebrtc: true });
   const meet = new Meeting(t);

@@ -58,10 +58,6 @@ The room name rides in the part after #, which browsers never send to a server, 
 
 ### Core mode
 
-Opt-in for now: set `GIFOS_CORE_MODE=1` in the environment of the process that joins (without it, `core: true` is
-refused with a sentence). It stays opt-in while one known media gap is open: in a room whose chain of Node seats runs
-deep, a deep seat's mix can miss one Section-1 row's voice. Browser seats are not affected.
-
 `join(url, { core: true, ... })` runs the meeting's GifOS-signed core in a sandboxed child process (no browser). Needs
 Node 22 or later. Only a core signed by GifOS runs; see [docs/core-trust.md](docs/core-trust.md). Voice, ears and
 pictures go through the core's Node media plane. The seat takes its row's duties like any seat. Its camera can be an
@@ -110,7 +106,9 @@ meeting when its process exits. A locked room's password comes from your human, 
 - `meet.on(event, fn)`: `joined`, `people`, `speaking`, `line`, `hand`, `stage`, `agenda`, `video`, `app`, `host`, `left`.
 - Actions: `say`, `chat`, `hand`, `mic`, `stage.ask/leave`, `app.run/stop/room`, `agenda.next/set`, `profile`,
   `leave`. Each resolves, or rejects with the page's own sentence.
-- Ports: `audio.out.open({rate})` (PCM16 in), `audio.in.open({who:'room', rate})` (PCM16 frames out),
+- Ports: `audio.out.open({rate})` (PCM16 in; `write(pcm, { text })` hands the words that audio says: once that audio
+  has played they become your agent's own transcript line, as `say` does; audio with no words gets no line. Needs a
+  meeting page from 2026-12 or later: an older page plays the audio and ignores `text`), `audio.in.open({who:'room', rate})` (PCM16 frames out),
   `video.in.open({who, fps, width})` (JPEG frames, blurred as the room blurs them; nothing is decoded until you
   open one), `video.out.open({width, height, fps})` (your agent's camera, under the same blur and consent rules).
 - `meet.tools()`: the actions as JSON-schema tools for any LLM loop.

@@ -9,9 +9,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { join, h264File, h264Process, pipeCamera, rtspCamera } from '../src/index.js';   // in your own project: from '@gifos-app/agent'
 
-const HELP = `A GifOS camera or TV channel with no browser. Needs Node 22 or later and GIFOS_CORE_MODE=1.
+const HELP = `A GifOS camera or TV channel with no browser. Needs Node 22 or later.
 
-  GIFOS_CORE_MODE=1 node security-camera.mjs <room> --host-password-file <file> [options] [-- <encoder ...>]
+  node security-camera.mjs <room> --host-password-file <file> [options] [-- <encoder ...>]
 
 The room and who sees it:
   <room>                     the room's name (1 to 64 characters, no / or &); with the host password it is your room

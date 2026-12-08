@@ -4,9 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { coreTransport, Meeting } from '../../src/index.js';
 import { signSite, testKey } from './signed-site.js';
-import { CORE_MODE } from '../../src/flags.js';
 
-const gate = { skip: !CORE_MODE && 'core mode is off (src/flags.js CORE_MODE)' };
 const fakeFetch = (files) => async (url) => {
   const p = new URL(url).pathname;
   if (!(p in files)) return { ok: false, status: 404, text: async () => '', arrayBuffer: async () => new ArrayBuffer(0) };
@@ -50,7 +48,7 @@ async function start(cfg) {
   return { t, meet };
 }
 
-test('camera h264: the core gets media.h264, the camera opens as video.out with No blur, access units arrive whole, a keyframe ask comes back', gate, async () => {
+test('camera h264: the core gets media.h264, the camera opens as video.out with No blur, access units arrive whole, a keyframe ask comes back', async () => {
   const { t, meet } = await start({ camera: 'h264', store: { 'gifos_vadm_cam1.abc': 'k'.repeat(64) } });
   const cam = await meet.video.out.open({ codec: 'h264' });
   assert.equal(cam.blur, 0);
@@ -73,7 +71,7 @@ test('camera h264: the core gets media.h264, the camera opens as video.out with 
   await t.close();
 });
 
-test('camera h264: a seat joined without camera: h264 gets no media.h264', gate, async () => {
+test('camera h264: a seat joined without camera: h264 gets no media.h264', async () => {
   const { t, meet } = await start({});
   assert.equal((await meet.state()).h264, false);
   await meet.leave();

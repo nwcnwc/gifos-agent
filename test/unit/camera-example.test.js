@@ -14,10 +14,8 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import http from 'node:http';
 import { signSite, testKey } from './signed-site.js';
-import { CORE_MODE } from '../../src/flags.js';
 
 const EXAMPLE = fileURLToPath(new URL('../../examples/security-camera.mjs', import.meta.url));
-const gate = { skip: !CORE_MODE && !process.env.GIFOS_CORE_MODE && 'core mode is off (src/flags.js CORE_MODE)' };
 const KEY = testKey();
 // tvActions false: a live release with no tv.* actions yet (the 12-07 case: the refusal, then the camera came up)
 const fakeCore = (tvActions) => `
@@ -55,7 +53,7 @@ function run(r, siteUrl, args, { until = () => false, ms = 20000 } = {}) {
     const state = path.join(r.dir, 'state');
     const child = spawn(process.execPath, [EXAMPLE, 'camex-test', '--cast', '--name', "Test cam (Test's camera)",
       '--site', siteUrl, '--core-key', KEY.pub, '--state', state, '--camera', 'pi5', ...args], {
-      env: { ...process.env, PATH: r.dir + path.delimiter + process.env.PATH, GIFOS_CORE_MODE: '1', GIFOS_HOST_PASSWORD: 'not-a-real-password' },
+      env: { ...process.env, PATH: r.dir + path.delimiter + process.env.PATH, GIFOS_HOST_PASSWORD: 'not-a-real-password' },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let out = '';
@@ -69,7 +67,7 @@ function run(r, siteUrl, args, { until = () => false, ms = 20000 } = {}) {
   });
 }
 
-test('--unlist is an errand: the camera (rpicam-vid, ffmpeg) is never started, with or without tv actions in the core', gate, async (t) => {
+test('--unlist is an errand: the camera (rpicam-vid, ffmpeg) is never started, with or without tv actions in the core', async (t) => {
   for (const tv of [true, false]) {
     const s = await site(tv), r = rig();
     t.after(s.close);   // also when an assert below fails: an open server would keep the run alive
@@ -80,7 +78,7 @@ test('--unlist is an errand: the camera (rpicam-vid, ffmpeg) is never started, w
   }
 });
 
-test('Pi 5 line, --rotate 180: rpicam-vid gets no sensor flips, ffmpeg turns the picture (-vf hflip,vflip)', gate, async (t) => {
+test('Pi 5 line, --rotate 180: rpicam-vid gets no sensor flips, ffmpeg turns the picture (-vf hflip,vflip)', async (t) => {
   const s = await site(true), r = rig();
   t.after(s.close);
   await run(r, s.url, ['--rotate', '180'], { until: (c) => c.filter((l) => !/ -version$/.test(l)).length >= 2 });
@@ -91,7 +89,7 @@ test('Pi 5 line, --rotate 180: rpicam-vid gets no sensor flips, ffmpeg turns the
   assert.ok(enc.indexOf(' -vf ') > enc.indexOf(' -i - ') && enc.indexOf(' -vf ') < enc.indexOf(' -c:v libx264'), 'the filter sits between input and encoder');
 });
 
-test('Pi 5 line, --hflip alone / --vflip alone / no flips', gate, async (t) => {
+test('Pi 5 line, --hflip alone / --vflip alone / no flips', async (t) => {
   const s = await site(true);
   t.after(s.close);
   for (const [args, vf] of [[['--hflip'], 'hflip'], [['--vflip'], 'vflip'], [[], null]]) {

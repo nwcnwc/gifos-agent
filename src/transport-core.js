@@ -22,7 +22,6 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { openSignedCore, buildBefore } from './core-trust.js';
 import { siteVersion } from './site.js';
-import { CORE_MODE, CORE_MODE_OFF } from './flags.js';
 
 const require = createRequire(import.meta.url);
 const CHILD = fileURLToPath(new URL('./core-child.cjs', import.meta.url));
@@ -113,7 +112,6 @@ function profileStore(dir) {
 const RESTARTS = new Set(['update', 'resume', 'too-old']);
 const RESTART_MAX = 5, RESTART_WINDOW_MS = 10 * 60 * 1000;   // more restarts than this in the window: the seat stops (a loop)
 export async function coreTransport(url, cfg = {}) {
-  if (!CORE_MODE) throw new Error(CORE_MODE_OFF);   // src/flags.js
   if (+process.versions.node.split('.')[0] < 22) throw new Error('Joining with { core: true } needs Node 22 or later (this is Node ' + process.versions.node + ').');
   const origin = new URL(url).origin;
   const store = profileStore(cfg.profile);

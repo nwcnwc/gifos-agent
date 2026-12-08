@@ -32,7 +32,6 @@ StartLimitIntervalSec=0
 [Service]
 Type=simple
 EnvironmentFile=%E/gifos-camera/%i.env
-Environment=GIFOS_CORE_MODE=1
 # small boards: fewer malloc arenas (the core process gets the same from the SDK)
 Environment=MALLOC_ARENA_MAX=2
 WorkingDirectory=%h

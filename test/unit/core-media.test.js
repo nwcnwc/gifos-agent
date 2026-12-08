@@ -7,10 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { coreTransport, Meeting } from '../../src/index.js';
 import { signSite, testKey } from './signed-site.js';
-import { CORE_MODE } from '../../src/flags.js';
 
-// Skip-gated on CORE_MODE (src/flags.js); core-off.test.js skips itself when it is on.
-const gate = { skip: !CORE_MODE && 'core mode is off (src/flags.js CORE_MODE)' };
 const NO_MEDIA_PLANE = "This site's GifOS core cannot carry a seat's media with no browser yet (it is older than core mode); join without { core: true } to use a browser.";
 
 const fakeFetch = (files) => async (url) => {
@@ -138,7 +135,7 @@ async function run(nm, dir) {
   return r;
 }
 
-test('a core with a Node video port gets Opus, opusNative, libav and libavModule, and the VP8 thread is boxed', gate, async () => {
+test('a core with a Node video port gets Opus, opusNative, libav and libavModule, and the VP8 thread is boxed', async () => {
   const dir = tmp();
   const r = await run({ host: 'x.js', plane: 'y.js', video: 'z.js' }, dir);
   assert.equal(r.opusIsFn, true);
@@ -156,7 +153,7 @@ test('a core with a Node video port gets Opus, opusNative, libav and libavModule
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('a hostile main thread cannot write a file through the boxed Worker, eval or not', gate, async () => {
+test('a hostile main thread cannot write a file through the boxed Worker, eval or not', async () => {
   const dir = tmp();
   const r = await run({ host: 'x.js', plane: 'y.js', video: 'z.js' }, dir);
   // (a) execArgv: [] is ignored (the boxed Worker never forwards it to the real one); permission still holds
@@ -174,7 +171,7 @@ test('a hostile main thread cannot write a file through the boxed Worker, eval o
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('a signed core without nodeMedia.video is refused before the child starts', gate, async () => {
+test('a signed core without nodeMedia.video is refused before the child starts', async () => {
   // webrtc on (no noWebrtc): every seat must carry media; host+plane without video is not enough
   const files = signSite({
     'js/core/node.js': 'module.exports = {};',
@@ -186,7 +183,7 @@ test('a signed core without nodeMedia.video is refused before the child starts',
   );
 });
 
-test('a signed core with no nodeMedia is refused before the child starts', gate, async () => {
+test('a signed core with no nodeMedia is refused before the child starts', async () => {
   const files = signSite({
     'js/core/node.js': 'module.exports = {};',
     'js/core/files.json': JSON.stringify({ core: [] }),

@@ -49,7 +49,7 @@ Copy your plan or pass file next to it (here `pass.gif`).
 **3. Try it** (Ctrl+C stops it):
 
 ```sh
-GIFOS_CORE_MODE=1 node node_modules/@gifos-app/agent/examples/security-camera.mjs my-shelf-cam --cast \
+node node_modules/@gifos-app/agent/examples/security-camera.mjs my-shelf-cam --cast \
   --host-password-file host-password.txt --credentials pass.gif \
   --name "Shelf cam (Sam's camera)" --list "Shelf cam" --desc "A camera on a shelf." --category chat \
   --size 640x360 --fps 15 --bitrate 800000 --state ./state
@@ -169,7 +169,7 @@ are its host.
 ## Private camera: run it
 
 ```bash
-GIFOS_CORE_MODE=1 node node_modules/@gifos-app/agent/examples/security-camera.mjs porch \
+node node_modules/@gifos-app/agent/examples/security-camera.mjs porch \
   --host-password-file host-password.txt --room-password-file room-password.txt \
   --name "Porch (Sam's camera)" --state ./state
 ```
@@ -184,7 +184,7 @@ no re-encode, so any small computer on the camera's network will do (on an x86 t
 core and 55 MB of memory; the whole camera seat's memory is under Measured below).
 
 ```bash
-GIFOS_CORE_MODE=1 GIFOS_RTSP_URL='rtsp://viewer:camera-password@192.168.1.64:554/stream1' \
+GIFOS_RTSP_URL='rtsp://viewer:camera-password@192.168.1.64:554/stream1' \
   node node_modules/@gifos-app/agent/examples/security-camera.mjs driveway --host-password-file host-password.txt \
   --room-password-file room-password.txt --name "Driveway (Sam's camera)" --state ./state
 ```

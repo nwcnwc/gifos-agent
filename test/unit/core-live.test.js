@@ -4,9 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { coreTransport, Meeting } from '../../src/index.js';
 import { signSite, testKey } from './signed-site.js';
-import { CORE_MODE } from '../../src/flags.js';
 
-const gate = { skip: !CORE_MODE && 'core mode is off (src/flags.js CORE_MODE)' };
 const KEY = testKey();
 
 // The host reads files.json at the site root URL, as js/core/node.js loadSite does (the signed bytes come from the folder).
@@ -46,7 +44,7 @@ function site({ withRelease = true, withVersion = true } = {}) {
   return files;
 }
 
-test('core live: the first start runs the live release folder, so an edge root that differs from its signature does not stop the seat', gate, async () => {
+test('core live: the first start runs the live release folder, so an edge root that differs from its signature does not stop the seat', async () => {
   const fetch = fakeFetch(site());
   const t = await coreTransport('https://example.test/run.html#room=abc&agent=1', { name: 'Ada', fetch, coreKeys: [KEY.pub], noWebrtc: true });
   const meet = new Meeting(t);
@@ -59,13 +57,13 @@ test('core live: the first start runs the live release folder, so an edge root t
   await meet.leave();
 });
 
-test('core live: no release folder -> the root (a site with no archive); its changed file still stops the join', gate, async () => {
+test('core live: no release folder -> the root (a site with no archive); its changed file still stops the join', async () => {
   const fetch = fakeFetch(site({ withRelease: false }));
   await assert.rejects(coreTransport('https://example.test/run.html#room=abc&agent=1', { name: 'Ada', fetch, coreKeys: [KEY.pub], noWebrtc: true }),
     /changed after GifOS signed it \(js\/core\/files\.json\)/);
 });
 
-test('core live: no version.json -> the root, as before', gate, async () => {
+test('core live: no version.json -> the root, as before', async () => {
   const files = site({ withRelease: false, withVersion: false });
   const sig = signSite({ 'js/core/node.js': HOST('edge'), 'js/core/files.json': '{"core":[]}' }, KEY, { build: '0.9.28.5' });
   const fetch = fakeFetch({ ...files, ...sig });
@@ -76,7 +74,7 @@ test('core live: no version.json -> the root, as before', gate, async () => {
   await meet.leave();
 });
 
-test('core live: edge: true starts on the root even when a release folder is there', gate, async () => {
+test('core live: edge: true starts on the root even when a release folder is there', async () => {
   const fetch = fakeFetch(site());
   await assert.rejects(coreTransport('https://example.test/run.html#room=abc&agent=1', { name: 'Ada', fetch, coreKeys: [KEY.pub], noWebrtc: true, edge: true }),
     /changed after GifOS signed it \(js\/core\/files\.json\)/);
