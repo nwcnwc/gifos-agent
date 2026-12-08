@@ -156,23 +156,29 @@ log('camera', { on: true });
 let listing = null;
 if (opt('list')) {
   // gifos.tv: the seat lists the room itself (the same listing order as "Publish to GifOS.tv" on a page), with a still of
-  // its own picture as the thumbnail: first the camera's first pictures and their first explicit-content look. Run again
-  // with the same flags and nothing new is sent; change one and the listing is updated.
-  // wait (within the same 30 s a camera gets for its first picture) until the Stage shows it clear: its first pictures
-  // arrived and passed their first look; a still is never taken of a picture viewers see blurred
+  // its own picture as the thumbnail. It waits (within the 30 s a camera gets for its first picture) until it hosts and
+  // the Stage shows the camera clear: a still is never taken of a picture viewers see blurred. Run again with the same
+  // flags and nothing new is sent; change one and the listing is updated.
   const t0 = Date.now();
+  const noThumb = own.includes('--no-thumbnail');
+  const f = { title: opt('list'), desc: opt('desc', ''), category: opt('category', 'chat'), lang: opt('lang', 'en'),
+    tags: opt('tags') ? opt('tags').split(',').map((x) => x.trim()).filter(Boolean) : [], thumbnail: noThumb ? 'none' : 'auto' };
   for (;;) {
     const st = await meet.state().catch(() => null);
-    if (feed.stats().aus && st && st.me && st.me.blur && st.me.blur.level === 0) break;
-    if (Date.now() - t0 > FIRST_PICTURE_MS) break;   // listed anyway; the core says why it has no thumbnail
+    const seated = !!(st && st.joined && st.me && st.me.admin);
+    const clear = noThumb || !!(feed.stats().aus && st && st.me && st.me.blur && st.me.blur.level === 0);
+    const late = Date.now() - t0 > FIRST_PICTURE_MS;   // listed anyway (blurred or held: the core says why it has no thumbnail)
+    if (seated && (clear || late)) {
+      try {
+        listing = await meet.tv.list(f);
+        console.log('Listed on gifos.tv: ' + listing.url + (listing.unchanged ? ' (as before)' : '') + (listing.thumbNote ? ' (' + listing.thumbNote + ')' : ''));
+        log('listed', { url: listing.url, unchanged: !!listing.unchanged, thumbNote: listing.thumbNote });
+      } catch (e) { log('listing', { error: e.message }); console.error(e.message); }   // the camera stays on the air either way
+      break;
+    }
+    if (late && !seated) { log('listing', { error: 'not the room\'s host yet' }); console.error('Not listed: this camera is not the room\'s host yet.'); break; }
     await new Promise((r) => setTimeout(r, 500));
   }
-  try {
-    listing = await meet.tv.list({ title: opt('list'), desc: opt('desc', ''), category: opt('category', 'chat'), lang: opt('lang', 'en'),
-      tags: opt('tags') ? opt('tags').split(',').map((x) => x.trim()).filter(Boolean) : [], thumbnail: own.includes('--no-thumbnail') ? 'none' : 'auto' });
-    console.log('Listed on gifos.tv: ' + listing.url + (listing.unchanged ? ' (as before)' : '') + (listing.thumbNote ? ' (' + listing.thumbNote + ')' : ''));
-    log('listed', { url: listing.url, unchanged: !!listing.unchanged, thumbNote: listing.thumbNote });
-  } catch (e) { log('listing', { error: e.message }); console.error(e.message); }   // the camera stays on the air either way
 }
 if (RTSP && own.includes('--rtsp-audio')) {          // the camera's G.711 sound on the seat's voice (8 kHz, sent in 100 ms pieces)
   const out = await meet.audio.out.open({ rate: 8000 });
