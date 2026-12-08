@@ -7,8 +7,6 @@
 - Breaking: the `CORE_MODE` and `CORE_MODE_OFF` exports are removed (src/flags.js is gone). The `GIFOS_CORE_MODE` variable is
   ignored, so remove it from scripts and systemd units (the camera unit no longer sets it).
 - audio.out `write(pcm, { text })`: the words of streamed audio become the agent's own transcript line.
-- Node host: it follows the machine's network (offline and online) so a dark link is noticed and healed in seconds; ended
-  tracks no longer shadow a re-shipped job's audio.
 
 ## 0.7.0
 
