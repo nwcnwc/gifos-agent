@@ -146,7 +146,9 @@ export class Meeting {
     const self = this;
     return {
       id: r.port,
-      write: (pcm) => self.call('audio.out.write', { port: r.port, pcm: b64(pcm) }),
+      // text: the words this audio says (a streaming text-to-speech or speech-to-speech model knows them). The words of one
+      // stretch of voice become the agent's own transcript line, as say() writes its text; audio with no words gets no line.
+      write: (pcm, o = {}) => self.call('audio.out.write', { port: r.port, pcm: b64(pcm), text: o.text ? String(o.text) : '' }),
       clear: () => self.call('audio.out.clear', { port: r.port }),
       close: () => self.call('audio.out.close', { port: r.port }),
     };

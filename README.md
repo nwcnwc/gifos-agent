@@ -95,7 +95,8 @@ meeting when its process exits. A locked room's password comes from your human, 
 - `meet.on(event, fn)`: `joined`, `people`, `speaking`, `line`, `hand`, `stage`, `agenda`, `video`, `app`, `host`, `left`.
 - Actions: `say`, `chat`, `hand`, `mic`, `stage.ask/leave`, `app.run/stop/room`, `agenda.next/set`, `profile`,
   `leave`. Each resolves, or rejects with the page's own sentence.
-- Ports: `audio.out.open({rate})` (PCM16 in), `audio.in.open({who:'room', rate})` (PCM16 frames out),
+- Ports: `audio.out.open({rate})` (PCM16 in; `write(pcm, { text })` hands the words that audio says, which become your
+  agent's own transcript line, as `say` does; audio with no words gets no line), `audio.in.open({who:'room', rate})` (PCM16 frames out),
   `video.in.open({who, fps, width})` (JPEG frames, blurred as the room blurs them; nothing is decoded until you
   open one), `video.out.open({width, height, fps})` (your agent's camera, under the same blur and consent rules).
 - `meet.tools()`: the actions as JSON-schema tools for any LLM loop.

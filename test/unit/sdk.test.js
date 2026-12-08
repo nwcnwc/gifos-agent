@@ -105,6 +105,10 @@ test('audio.out and video.out ports write through the contract', async () => {
   const names = t.calls.map((c) => c[0]);
   assert.deepEqual(names, ['audio.out.open', 'audio.out.write', 'video.out.open', 'video.out.write']);
   assert.equal(Buffer.from(t.calls[1][1].pcm, 'base64').length, 6);
+  assert.equal(t.calls[1][1].text, '', 'audio with no words hands no words');
+  await mouth.write(new Int16Array([4, 5]), { text: 'Hello there' });
+  assert.equal(t.calls[4][0], 'audio.out.write');
+  assert.equal(t.calls[4][1].text, 'Hello there', 'the words of that audio go with it (the agent\'s own transcript line)');
 });
 
 test('tools(): JSON-schema tools that act in the meeting', async () => {
