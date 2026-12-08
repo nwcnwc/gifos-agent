@@ -6,7 +6,7 @@
 set -u
 N=${1:?usage: camera-watchdog.sh <name>}
 U="gifos-camera@$N.service"
-H="${XDG_STATE_HOME:-$HOME/.local/state}/gifos-camera/$N/health.json"
+H="$HOME/.local/state/gifos-camera/$N/health.json"   # the unit's --state, named in full there
 STALE=${STALE_S:-60}
 GRACE=${GRACE_S:-180}
 systemctl --user is-active --quiet "$U" || exit 0     # a dead process: systemd's Restart= brings it back

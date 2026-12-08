@@ -30,7 +30,7 @@ gifos.tv (with --cast):
   --desc "..." --category chat --tags a,b,c --lang en   what gifos.tv shows (categories: talk music gaming faith family
                              education news sports tech art business film chat)
   --no-thumbnail             the standard picture instead of a still of the camera
-  --unlist                   take the listing off gifos.tv
+  --unlist                   take the listing off gifos.tv and exit (no camera is opened)
   --listed https://gifos.tv/...   keep a listing made on a page (Publish to GifOS.tv) live instead of --list
 
 The camera (default: the Raspberry Pi camera module, picked by the board):
@@ -118,41 +118,55 @@ if (!['pi', 'pi5'].includes(CAMERA)) { console.error('--camera is pi (hardware H
 const ENCODER = dd >= 0 ? argv.slice(dd + 1) : CAMERA === 'pi5' ? PI5 : PI4;
 const RTSP = opt('rtsp', process.env.GIFOS_RTSP_URL || '');
 let stopping = false;   // our own stop (SIGTERM from the supervisor): its leave and the source's end are no failure
-// an RTSP camera reconnects on its own (backoff 1..30 s) and only ends when stopped or when it sends no H.264
-const source = RTSP ? rtspCamera(RTSP, { transport: opt('rtsp-transport', 'tcp'), audio: own.includes('--rtsp-audio'), log: (m) => log('rtsp', { m }) })
-  : opt('file') ? h264File(path.resolve(opt('file')), { fps: +opt('fps', 15) }) : h264Process(ENCODER[0], ENCODER.slice(1), { onStderr: () => {} });
-source.on('exit', (x) => { if (!stopping) fail('the camera source stopped: ' + JSON.stringify(x)); });
-
-const meet = await join(SITE + (cast ? '/cast' : '/meet') + '#room=' + encodeURIComponent(room), {
+const joinRoom = () => join(SITE + (cast ? '/cast' : '/meet') + '#room=' + encodeURIComponent(room), {
   name: NAME,
   core: true,                 // no browser: the meeting's own signed core runs in this process tree
   camera: 'h264',             // the seat's camera is the encoder's H.264
   hostPassword,               // this seat hosts the room
   roomPassword: roomPassword || undefined,   // and sets its door password (a private camera)
   credentials: opt('credentials') ? path.resolve(opt('credentials')) : undefined,   // a plan or pass: a clear Stage on a channel
-  listed: opt('listed'),      // keep the room's gifos.tv listing live while it hosts
+  listed: opt('listed'),      // keep a listing made on a page live while it hosts
   relay: opt('relay'),        // another relay (tests only)
   coreKeys: opt('core-key') ? [opt('core-key')] : undefined,   // your own site's core signing key (a site of your own)
   voice: false,
   profile: path.join(STATE, 'profile'),
 });
-log('joined', { link: meet.link });
-let listing = null;
-if (opt('list') || own.includes('--unlist')) {
-  // gifos.tv: the seat lists the room itself (the same listing order as "Publish to GifOS.tv" on a page). Run again with
-  // the same flags and nothing new is sent; change a flag and the listing is updated. --unlist takes it off gifos.tv.
-  try {
-    if (own.includes('--unlist')) { await meet.tv.unlist(); log('unlisted', {}); }
-    else {
-      listing = await meet.tv.list({ title: opt('list'), desc: opt('desc', ''), category: opt('category', 'chat'), lang: opt('lang', 'en'),
-        tags: opt('tags') ? opt('tags').split(',').map((x) => x.trim()).filter(Boolean) : [], thumbnail: own.includes('--no-thumbnail') ? 'none' : 'auto' });
-      console.log('Listed on gifos.tv: ' + listing.url + (listing.thumbNote ? ' (' + listing.thumbNote + ')' : ''));
-      log('listed', { url: listing.url, unchanged: !!listing.unchanged });
-    }
-  } catch (e) { log('listing', { error: e.message }); console.error(e.message); }   // the camera stays on the air either way
+
+if (own.includes('--unlist')) {
+  // one errand, no camera: join as the room's host, take the listing off gifos.tv, leave
+  const meet = await joinRoom();
+  let code = 0;
+  try { await meet.tv.unlist(); console.log('No longer listed on gifos.tv.'); } catch (e) { console.error(e.message); code = 1; }
+  await meet.leave().catch(() => {});
+  process.exit(code);
 }
+
+// an RTSP camera reconnects on its own (backoff 1..30 s) and only ends when stopped or when it sends no H.264
+const source = RTSP ? rtspCamera(RTSP, { transport: opt('rtsp-transport', 'tcp'), audio: own.includes('--rtsp-audio'), log: (m) => log('rtsp', { m }) })
+  : opt('file') ? h264File(path.resolve(opt('file')), { fps: +opt('fps', 15) }) : h264Process(ENCODER[0], ENCODER.slice(1), { onStderr: () => {} });
+source.on('exit', (x) => { if (!stopping) fail('the camera source stopped: ' + JSON.stringify(x)); });
+
+const meet = await joinRoom();
+log('joined', { link: meet.link });
+console.log('The room: ' + meet.link);
+if (opt('listed')) console.log('Keeping the gifos.tv listing live: ' + opt('listed'));
 const feed = await pipeCamera(meet, source);   // No blur: the camera consents to clear video
 log('camera', { on: true });
+let listing = null;
+if (opt('list')) {
+  // gifos.tv: the seat lists the room itself (the same listing order as "Publish to GifOS.tv" on a page), with a still of
+  // its own picture as the thumbnail: first the camera's first pictures and their first explicit-content look. Run again
+  // with the same flags and nothing new is sent; change one and the listing is updated.
+  const t0 = Date.now();
+  while (!feed.stats().aus && Date.now() - t0 < 30000) await new Promise((r) => setTimeout(r, 500));
+  await new Promise((r) => setTimeout(r, 8000));
+  try {
+    listing = await meet.tv.list({ title: opt('list'), desc: opt('desc', ''), category: opt('category', 'chat'), lang: opt('lang', 'en'),
+      tags: opt('tags') ? opt('tags').split(',').map((x) => x.trim()).filter(Boolean) : [], thumbnail: own.includes('--no-thumbnail') ? 'none' : 'auto' });
+    console.log('Listed on gifos.tv: ' + listing.url + (listing.unchanged ? ' (as before)' : '') + (listing.thumbNote ? ' (' + listing.thumbNote + ')' : ''));
+    log('listed', { url: listing.url, unchanged: !!listing.unchanged, thumbNote: listing.thumbNote });
+  } catch (e) { log('listing', { error: e.message }); console.error(e.message); }   // the camera stays on the air either way
+}
 if (RTSP && own.includes('--rtsp-audio')) {          // the camera's G.711 sound on the seat's voice (8 kHz, sent in 100 ms pieces)
   const out = await meet.audio.out.open({ rate: 8000 });
   let pend = [], n = 0;

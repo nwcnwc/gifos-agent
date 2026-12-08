@@ -21,7 +21,8 @@
 #   CAMERA_ENCODER=-- ffmpeg ... -f h264 -   an encoder after "--" (default: the Pi camera module, Pi 5 or not)
 # A new GifOS release needs no restart: the core follows the site by itself and the camera opens again in the same room.
 # systemd starts it again when it exits (the encoder stopped, no picture, not hosting), the watchdog when health.json
-# goes stale (a process that hangs).
+# goes stale (a process that hangs). Its state (profile, health.json) is ~/.local/state/gifos-camera/<name>, named
+# in full: on systemd before 254 a user unit's %S is ~/.config, beside the password files.
 [Unit]
 Description=GifOS camera %i
 After=network-online.target
@@ -36,7 +37,7 @@ Environment=GIFOS_CORE_MODE=1
 Environment=MALLOC_ARENA_MAX=2
 WorkingDirectory=%h
 # eval: CAMERA_ARGS and CAMERA_ENCODER are read as a shell reads them, so a quoted title (--list "Front porch") stays one word
-ExecStart=/bin/sh -c 'eval "set -- $$CAMERA_ARGS $$CAMERA_ENCODER"; exec "$${NODE:?set NODE= in %E/gifos-camera/%i.env to the absolute path of Node 22}" --max-semi-space-size=2 "$$GIFOS_AGENT/examples/security-camera.mjs" "$$CAMERA_ROOM" --host-password-file "%E/gifos-camera/%i.host-password" --state "%S/gifos-camera/%i" --name "$${CAMERA_NAME:-%i}" "$$@"'
+ExecStart=/bin/sh -c 'eval "set -- $$CAMERA_ARGS $$CAMERA_ENCODER"; exec "$${NODE:?set NODE= in %E/gifos-camera/%i.env to the absolute path of Node 22}" --max-semi-space-size=2 "$$GIFOS_AGENT/examples/security-camera.mjs" "$$CAMERA_ROOM" --host-password-file "%E/gifos-camera/%i.host-password" --state "%h/.local/state/gifos-camera/%i" --name "$${CAMERA_NAME:-%i}" "$$@"'
 Restart=always
 RestartSec=5
 TimeoutStopSec=20

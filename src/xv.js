@@ -7,6 +7,8 @@
 //   unload()     drop every model: the thread that holds them ends, and its memory with it.
 //   decodeH264(annexB, size)  (only where ffmpeg is installed) one H.264 keyframe -> RGBA size x size, stretched as a page
 //                stretches a frame to the model's input.
+//   stillH264(annexB, w, h), jpeg(rgba, w, h, maxBytes)  (ffmpeg too) the gifos.tv thumbnail: a keyframe as a w x h still
+//                (cover, centre crop) and that still as a JPEG; the core checks the still before it is uploaded.
 // Frames and scores never leave this computer. The only request is the model download from the GifOS model host.
 //
 // RUNTIME: ONNX Runtime's native CPU build (Linux x64/arm64, macOS, Windows: an onnxruntime-node the user installed, else the
@@ -108,6 +110,19 @@ const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 //   opts.fetch     a fetch (tests); opts.log(line)
 //   opts.test      TESTS ONLY, never a real picture: { score(id) -> number | null } puts that explicit score on every frame of
 //                  model id (a forced trip); { failLoad: true } makes every model fail to load (a forced can't-check)
+// ffmpeg with bytes in and bytes out (no file, no network: input and output are pipes)
+function ffmpegPipe(bin, args, input) {
+  return new Promise((ok, bad) => {
+    const p = spawn(bin, ['-hide_banner', '-loglevel', 'error'].concat(args), { stdio: ['pipe', 'pipe', 'ignore'] });
+    const parts = [];
+    p.stdout.on('data', (d) => parts.push(d));
+    p.on('error', (e) => bad(e));
+    p.on('close', () => ok(Buffer.concat(parts)));
+    p.stdin.on('error', () => {});
+    p.stdin.end(Buffer.from(input.buffer ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength) : input));
+  });
+}
+
 export function xvRunner(opts = {}) {
   const cacheDir = path.resolve(opts.cacheDir || path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'), 'gifos-agent', 'xv'));
   const f = opts.fetch || globalThis.fetch;
@@ -133,6 +148,7 @@ export function xvRunner(opts = {}) {
   const maxModelBytes = opts.maxModelBytes != null ? +opts.maxModelBytes : os.totalmem() / 2 / LOAD_FACTOR;
   const ffmpeg = opts.ffmpeg === false ? '' : (opts.ffmpeg || 'ffmpeg');
   const canH264 = !!ffmpeg && hasFfmpeg(ffmpeg);
+  const runFfmpeg = (args, input) => ffmpegPipe(ffmpeg, args, input);
   let w = null, wReady = null, seq = 0;
   const waiting = new Map(), labels = new Map();
   const loaded = new Map();   // id -> { ms, loadMs, sha256 }
@@ -236,6 +252,20 @@ export function xvRunner(opts = {}) {
       w = null; wReady = null; loaded.clear();
       log('xv runner unloaded');
     },
+    // the gifos.tv thumbnail (the core's ports/xv.js still): one keyframe -> RGBA w x h, scaled to cover and cropped to the centre
+    stillH264: canH264 ? (annexB, w, h) => runFfmpeg(['-f', 'h264', '-i', 'pipe:0', '-frames:v', '1',
+      '-vf', 'scale=' + w + ':' + h + ':force_original_aspect_ratio=increase:flags=area,crop=' + w + ':' + h, '-pix_fmt', 'rgba', '-f', 'rawvideo', 'pipe:1'],
+    annexB).then((b) => { if (b.length < w * h * 4) throw new Error('no picture yet'); return new Uint8Array(b.subarray(0, w * h * 4)); }) : undefined,
+    // RGBA w x h -> a baseline JPEG (4:2:0) of at most maxBytes, at the best of a few qualities that fits
+    jpeg: canH264 ? async (rgba, w, h, maxBytes) => {
+      let out = null;
+      for (const q of [3, 5, 8, 12]) {
+        out = await runFfmpeg(['-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', w + 'x' + h, '-i', 'pipe:0', '-frames:v', '1', '-pix_fmt', 'yuvj420p', '-q:v', String(q), '-f', 'mjpeg', 'pipe:1'], rgba);
+        if (!maxBytes || out.length <= maxBytes) break;
+      }
+      if (!out || !out.length) throw new Error('the thumbnail could not be made');
+      return new Uint8Array(out);
+    } : undefined,
     decodeH264: canH264 ? (annexB, size) => new Promise((ok, bad) => {
       const n = size * size * 4;
       const p = spawn(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-f', 'h264', '-i', 'pipe:0', '-frames:v', '1',

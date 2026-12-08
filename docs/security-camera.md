@@ -61,17 +61,27 @@ minute. `node .../security-camera.mjs --help` lists every option.
 
 - `my-shelf-cam` is the room's name. With the same host password it is always the same room, the same link and the
   same listing.
-- The thumbnail on gifos.tv is a still of the camera, made on the Pi and checked there by the explicit-content check.
-  `--no-thumbnail` uses the standard picture instead.
+- The thumbnail on gifos.tv is a still of the camera (640x360, taken about 10 seconds after the camera starts), made on
+  the Pi and checked there by the same explicit-content check as the video. It is used only while viewers may see the
+  camera clear (with `--credentials`), never for a held picture; otherwise the listing gets the standard picture and the
+  log says why, and the next start tries again. `--no-thumbnail` always uses the standard picture.
 - Run it again with the same flags and nothing new is sent to gifos.tv; change `--list`, `--desc`, `--category`,
-  `--tags` or `--lang` and the listing is updated. `--unlist` takes it off gifos.tv.
+  `--tags` or `--lang` and the listing is updated. A run with `--unlist` (and the same room, host password and
+  `--state`) takes it off gifos.tv and exits without opening the camera.
 
 > **If the camera says "This GifOS release cannot list a room from a seat yet"**: the live GifOS release is older
-> than the camera's listing support. The camera stays on the air; list it once from any browser instead (your phone
-> is fine): open the room's link the camera printed, tap **Host password** and type the host password, open the
-> **Stream link** card and press **Publish to GifOS.tv**, fill in the title and press Publish. Then run the camera
-> with `--listed <the gifos.tv address it shows>` in place of `--list ...`; the camera keeps that listing live from
-> then on and the browser can be closed.
+> than the camera's listing support. The camera stays on the air (unlisted). List it once from any browser (a phone is
+> fine; the camera need not be running):
+>
+> 1. Open the room's link the camera printed (`The room: https://gifos.app/cast#room=...`) and save a name if asked.
+> 2. **More** > **Host** > **Host password**, type the host password, press **Use host password**.
+> 3. In the **Stream link** card press **Publish to GifOS.tv**, give a title (the rest is optional), press **Publish**.
+>    It ends with the listing's address, `https://gifos.tv/<room>/<16 letters and digits>`.
+> 4. Run the camera with `--listed <that address>` in place of `--list ...` (also in `CAMERA_ARGS` under systemd). It
+>    prints `Keeping the gifos.tv listing live: ...` and keeps it live from then on; close the browser.
+>
+> To take that listing off gifos.tv later, press **Listed: stop listing** in the Stream link card of the same browser
+> that published it (another browser shows Publish: publish again there, then Stop listing).
 
 **4. Keep it running** with systemd (it starts at boot and comes back after a crash): see
 [Keep it running](#keep-it-running).

@@ -116,7 +116,7 @@ function camAu(msg) {
 // and runs them on a thread of its own); this process may do neither. The core reaches it over this channel: a model is
 // named by its pin (the bytes never come here), a frame goes as base64 RGBA and comes back as class scores. The core keeps
 // every decision (js/core/ports/xv.js over js/gifos-explicit.js).
-//   child -> parent  { t: 'xv', id, op: 'load' | 'run' | 'unload' | 'h264', a }     parent -> child  { t: 'xvr', id, r } | { t: 'xvr', id, e }
+//   child -> parent  { t: 'xv', id, op: 'load' | 'run' | 'unload' | 'h264' | 'still' | 'jpeg', a }     parent -> child  { t: 'xvr', id, r } | { t: 'xvr', id, e }
 const xvWait = new Map();
 let xvSeq = 0;
 function xvAsk(op, a) {
@@ -139,7 +139,12 @@ function xvRunnerProxy(cfg) {
     run: (id, rgba) => xvAsk('run', { id, b: b64(rgba) }),
     unload: () => xvAsk('unload', {}),
   };
-  if (cfg.xvH264) r.decodeH264 = (annexB, size) => xvAsk('h264', { b: b64(annexB), size }).then((x) => new Uint8Array(Buffer.from(String(x || ''), 'base64')));
+  if (cfg.xvH264) {
+    r.decodeH264 = (annexB, size) => xvAsk('h264', { b: b64(annexB), size }).then((x) => new Uint8Array(Buffer.from(String(x || ''), 'base64')));
+    // the gifos.tv thumbnail (ports/xv.js still): a keyframe as a w x h still, and that still as a JPEG
+    r.stillH264 = (annexB, w, h) => xvAsk('still', { b: b64(annexB), w, h }).then((x) => new Uint8Array(Buffer.from(String(x || ''), 'base64')));
+    r.jpeg = (rgba, w, h, max) => xvAsk('jpeg', { b: b64(rgba), w, h, max }).then((x) => new Uint8Array(Buffer.from(String(x || ''), 'base64')));
+  }
   return r;
 }
 

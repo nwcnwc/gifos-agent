@@ -156,6 +156,8 @@ export async function coreTransport(url, cfg = {}) {
       if (msg.op === 'load') reply({ r: await xv.load(a) });
       else if (msg.op === 'run') reply({ r: await xv.run(String(a.id), new Uint8Array(Buffer.from(String(a.b || ''), 'base64'))) });
       else if (msg.op === 'unload') { await xv.unload(); reply({ r: true }); }
+      else if (msg.op === 'still' && xv.stillH264) { const px = await xv.stillH264(new Uint8Array(Buffer.from(String(a.b || ''), 'base64')), +a.w | 0, +a.h | 0); reply({ r: Buffer.from(px.buffer, px.byteOffset, px.byteLength).toString('base64') }); }
+      else if (msg.op === 'jpeg' && xv.jpeg) { const j = await xv.jpeg(new Uint8Array(Buffer.from(String(a.b || ''), 'base64')), +a.w | 0, +a.h | 0, +a.max | 0); reply({ r: Buffer.from(j.buffer, j.byteOffset, j.byteLength).toString('base64') }); }
       else if (msg.op === 'h264' && xv.decodeH264) { const px = await xv.decodeH264(new Uint8Array(Buffer.from(String(a.b || ''), 'base64')), +a.size | 0); reply({ r: Buffer.from(px.buffer, px.byteOffset, px.byteLength).toString('base64') }); }
       else throw new Error('unknown check request');
     } catch (e) { reply({ e: String((e && e.message) || e) }); }

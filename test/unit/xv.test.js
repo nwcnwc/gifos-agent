@@ -55,3 +55,20 @@ test('TEST hooks: a forced load failure, and no H.264 decoder without ffmpeg', a
   await assert.rejects(r.load(entry(pin)), /forced load failure/);
   assert.equal(r.decodeH264, undefined);
 });
+
+test('the gifos.tv thumbnail: a keyframe as a 640x360 still (cover) and that still as a JPEG under the size limit; none without ffmpeg', { skip: !fs.existsSync('/usr/bin/ffmpeg') && 'no ffmpeg' }, async () => {
+  const { spawnSync } = await import('node:child_process');
+  // a 4:3 keyframe (cover crops it to 16:9)
+  const k = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=1', '-frames:v', '1', '-c:v', 'libx264', '-profile:v', 'baseline', '-f', 'h264', 'pipe:1']).stdout;
+  assert.ok(k.length > 100);
+  const r = xvRunner({ cacheDir: tmp(), fetch: fetchOf(bytes) });
+  const px = await r.stillH264(new Uint8Array(k), 640, 360);
+  assert.equal(px.length, 640 * 360 * 4);
+  const j = await r.jpeg(px, 640, 360, 240 * 1024);
+  assert.ok(j[0] === 0xff && j[1] === 0xd8 && j.length < 240 * 1024, 'a JPEG under 240 KB');
+  // baseline (SOF0), three components, 640x360: what gifos.tv's thumbnail check takes
+  const b = Buffer.from(j), sof = b.indexOf(Buffer.from([0xff, 0xc0]));
+  assert.ok(sof > 0 && b.readUInt16BE(sof + 5) === 360 && b.readUInt16BE(sof + 7) === 640 && b[sof + 9] === 3);
+  await assert.rejects(r.stillH264(new Uint8Array(10), 640, 360), /no picture yet/);
+  assert.equal(xvRunner({ cacheDir: tmp(), fetch: fetchOf(bytes), ffmpeg: false }).stillH264, undefined);
+});
