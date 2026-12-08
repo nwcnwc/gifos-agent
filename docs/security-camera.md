@@ -118,7 +118,14 @@ behind a pipe cannot be asked for one).
 - **Size, rate, bits**: `--size 1280x720 --fps 15 --bitrate 1200000` (the defaults) feed either line. 640x360 at
   15 fps and 0.6 to 0.8 Mbit/s suits most phones; 1280x720 at 1.2 Mbit/s is sharp.
 - **Mounted upside down or mirrored**: `--rotate 180` (both flips), or `--hflip` / `--vflip` alone. The camera turns
-  pictures only by 180 degrees; mount it level or upside down.
+  pictures only by 180 degrees; mount it level or upside down. On a Pi 5 the turn happens in ffmpeg (`-vf hflip,vflip`
+  after `-i -`), not with `rpicam-vid --hflip --vflip`; do the same in an encoder line of your own.
+- **One program on the camera at a time**: while a camera is on air, do not run any other `rpicam-*` or libcamera
+  program on that computer, not even `rpicam-hello --list-cameras` or an `rpicam-still` for a thumbnail. Starting one
+  clears the camera sensor's flips under the running stream, even when it cannot get the busy camera: a camera that
+  `rpicam-vid --hflip --vflip` turned shows upside down, with its colours off, until it restarts. The ffmpeg turn above
+  is immune; a Pi 4 (hardware encoder, sensor flips) needs a restart of the camera if it happens.
+  `--unlist` never opens the camera.
 - **An IP camera (RTSP)**: `GIFOS_RTSP_URL='rtsp://viewer:password@192.168.1.64:554/stream1'` in place of the
   camera module; its pictures are passed on with no decode (see [An IP camera](#an-ip-camera-rtsp)).
 - **Anything else** (a USB webcam through ffmpeg, a recorder): give your own encoder after `--`: any program that

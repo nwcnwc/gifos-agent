@@ -107,12 +107,17 @@ const FPS = +opt('fps', 15), BPS = +opt('bitrate', 1200000);
 const ROT = String(opt('rotate', '0'));
 if (!['0', '180'].includes(ROT)) { console.error('--rotate is 0 or 180 (the camera turns pictures only by 180; mount it so).'); process.exit(2); }
 const flips = [...(ROT === '180' || own.includes('--hflip') ? ['--hflip'] : []), ...(ROT === '180' || own.includes('--vflip') ? ['--vflip'] : [])];
+// A Pi 5 turns the picture in ffmpeg, not with the sensor's flips: libcamera clears a sensor's flips whenever ANY process
+// starts it up (a second rpicam-vid, rpicam-hello --list-cameras, a thumbnail rpicam-still), even one that never gets
+// the busy camera, and a running channel then shows upside down with its colours off until it restarts. A Pi 4's
+// hardware encoder has no filter step, so it keeps the sensor flips (and the docs' warning).
+const vf = flips.map((f) => f.slice(2)).join(',');
 if (ROT === '180' && (own.includes('--hflip') || own.includes('--vflip'))) { console.error('--rotate 180 already flips both ways; give it alone.'); process.exit(2); }
 if (!(W > 0 && H > 0 && FPS > 0 && BPS > 0)) { console.error('--size is WxH (1280x720), --fps and --bitrate numbers.'); process.exit(2); }
 const PI4 = ['rpicam-vid', '-t', '0', '-n', ...flips, '--codec', 'h264', '--inline', '--intra', String(FPS), '--profile', 'baseline',
   '--level', '4', '--width', String(W), '--height', String(H), '--framerate', String(FPS), '-b', String(BPS), '-o', '-'];
-const PI5 = ['sh', '-c', 'rpicam-vid -t 0 -n ' + flips.join(' ') + ` --width ${W} --height ${H} --framerate ${FPS} --codec yuv420 -o - 2>/dev/null` +
-  ` | ffmpeg -loglevel error -f rawvideo -pix_fmt yuv420p -s ${W}x${H} -r ${FPS} -i - -c:v libx264 -preset ultrafast -tune zerolatency` +
+const PI5 = ['sh', '-c', 'rpicam-vid -t 0 -n' + ` --width ${W} --height ${H} --framerate ${FPS} --codec yuv420 -o - 2>/dev/null` +
+  ` | ffmpeg -loglevel error -f rawvideo -pix_fmt yuv420p -s ${W}x${H} -r ${FPS} -i -${vf ? ' -vf ' + vf : ''} -c:v libx264 -preset ultrafast -tune zerolatency` +
   ` -profile:v baseline -bf 0 -g ${FPS} -b:v ${Math.round(BPS / 1000)}k -maxrate ${Math.round(BPS / 1000)}k -bufsize ${Math.round(BPS / 1000)}k -x264-params repeat-headers=1 -f h264 -`];
 if (!['pi', 'pi5'].includes(CAMERA)) { console.error('--camera is pi (hardware H.264: Pi 4, 3, Zero 2 W) or pi5 (software H.264).'); process.exit(2); }
 const ENCODER = dd >= 0 ? argv.slice(dd + 1) : CAMERA === 'pi5' ? PI5 : PI4;
