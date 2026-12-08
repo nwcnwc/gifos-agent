@@ -51,7 +51,7 @@ picture: the camera never re-encodes.
 ## Run it
 
 ```bash
-GIFOS_CORE_MODE=1 GIFOS_HOST_PASSWORD='...' GIFOS_ROOM_PASSWORD='...' \
+GIFOS_HOST_PASSWORD='...' GIFOS_ROOM_PASSWORD='...' \
   node node_modules/@gifos-app/agent/examples/security-camera.mjs porch --state /var/lib/gifos-camera
 ```
 
@@ -79,7 +79,6 @@ Wants=network-online.target
 
 [Service]
 User=camera
-Environment=GIFOS_CORE_MODE=1
 # small boards (512 MB): fewer malloc arenas and a small young generation for this process too (the core's process
 # gets both from the SDK)
 Environment=MALLOC_ARENA_MAX=2

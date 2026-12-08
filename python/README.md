@@ -80,8 +80,7 @@ password raises `MeetingError`: ask your human for it and pass `password=`; neve
   whenever the room offers it to a rebroadcast's host. `meet.stage_playing()` and `meet.stage_stop()` read and stop it.
 - `examples/tv_channel.py`: a 24/7 channel (a playlist, played forever, following GifOS releases).
 
-Joining with no browser (`core=True`) is opt-in for now: set `GIFOS_CORE_MODE=1` in the environment (the bridge
-inherits it); without it the seat refuses with a sentence, raised as `MeetingError`. It runs through `gifos-agent-stdio`'s core transport (the meeting's
+Joining with no browser (`core=True`) runs through `gifos-agent-stdio`'s core transport (the meeting's
 GifOS-signed core in a sandboxed child; Node 22+). Same contract as browser mode for chat, lines, voice, ears and
 pictures; the seat has no camera of its own yet.
 

@@ -7,10 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { coreTransport, Meeting } from '../../src/index.js';
 import { signSite, testKey } from './signed-site.js';
-import { CORE_MODE } from '../../src/flags.js';
 
-// Skip-gated on CORE_MODE (src/flags.js); core-off.test.js skips itself when it is on.
-const gate = { skip: !CORE_MODE && 'core mode is off (src/flags.js CORE_MODE)' };
 
 const fakeFetch = (files) => async (url) => {
   const p = new URL(url).pathname;
@@ -45,7 +42,7 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'gifos-core-trust-'));
 const marks = (dir) => fs.readdirSync(dir).filter((f) => f.startsWith('via-'));
 const NAME = 'Ada (Sam’s assistant)';
 
-test('a hostile unsigned site is refused before any of it runs', gate, async () => {
+test('a hostile unsigned site is refused before any of it runs', async () => {
   const dir = tmp();
   const fetch = fakeFetch({ '/js/core/node.js': hostile(dir), '/js/core/files.json': '{"core":[]}' });
   await assert.rejects(coreTransport('https://evil.example.test/meet/abc', { name: NAME, fetch }), /not signed by GifOS/);
@@ -53,7 +50,7 @@ test('a hostile unsigned site is refused before any of it runs', gate, async () 
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('a site signed by a key that is not GifOS\'s is refused (the pinned key, and a key the operator trusts)', gate, async () => {
+test('a site signed by a key that is not GifOS\'s is refused (the pinned key, and a key the operator trusts)', async () => {
   const dir = tmp();
   const files = signSite({ 'js/core/node.js': hostile(dir), 'js/core/files.json': '{"core":[]}' }, testKey());
   await assert.rejects(coreTransport('https://evil.example.test/meet#room=abc', { name: NAME, fetch: fakeFetch(files) }), /not signed by GifOS/);
@@ -62,7 +59,7 @@ test('a site signed by a key that is not GifOS\'s is refused (the pinned key, an
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('a changed file, a tampered list, an unlisted file and an old build are refused', gate, async () => {
+test('a changed file, a tampered list, an unlisted file and an old build are refused', async () => {
   const dir = tmp(), K = testKey();
   const base = { 'js/core/node.js': hostile(dir), 'js/core/files.json': '{"core":[]}' };
   // noWebrtc: these cases are about the signature, not media duties (fake site has no Node media plane)
@@ -77,7 +74,7 @@ test('a changed file, a tampered list, an unlisted file and an old build are ref
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('a signed core runs in a child that cannot write files, start programs, see the environment or write our stdout', gate, async () => {
+test('a signed core runs in a child that cannot write files, start programs, see the environment or write our stdout', async () => {
   const dir = tmp(), K = testKey();
   process.env.GIFOS_TEST_SECRET = 'sk-not-for-the-core';
   const logs = [];

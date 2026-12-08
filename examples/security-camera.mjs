@@ -4,7 +4,7 @@
 // link, type the room password, and see the camera clear (a hosted room with a password, its host present, and the
 // camera's own No blur: viewers need no camera of their own).
 //
-//   GIFOS_CORE_MODE=1 GIFOS_HOST_PASSWORD=... GIFOS_ROOM_PASSWORD=... node security-camera.mjs <room>
+//   GIFOS_HOST_PASSWORD=... GIFOS_ROOM_PASSWORD=... node security-camera.mjs <room>
 //        [--site https://gifos.app] [--state ./state] [--name "Porch (Sam's camera)"]
 //        [--file test.h264 [--fps 15]]        play a raw H.264 file instead of the camera (a test)
 //        [-- <encoder command ...>]           the encoder, writing Annex B H.264 to stdout. Default (Raspberry Pi):
@@ -31,7 +31,7 @@ const room = own[0];
 const hostPassword = process.env.GIFOS_HOST_PASSWORD || '';
 const roomPassword = process.env.GIFOS_ROOM_PASSWORD || '';
 if (!room || room.startsWith('--') || !hostPassword || !roomPassword) {
-  console.error('usage: GIFOS_CORE_MODE=1 GIFOS_HOST_PASSWORD=... GIFOS_ROOM_PASSWORD=... node security-camera.mjs <room> [--file x.h264] [-- encoder ...]');
+  console.error('usage: GIFOS_HOST_PASSWORD=... GIFOS_ROOM_PASSWORD=... node security-camera.mjs <room> [--file x.h264] [-- encoder ...]');
   process.exit(2);
 }
 const SITE = opt('site', 'https://gifos.app').replace(/\/+$/, '');
