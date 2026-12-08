@@ -117,6 +117,7 @@ const PI5 = ['sh', '-c', 'rpicam-vid -t 0 -n ' + flips.join(' ') + ` --width ${W
 if (!['pi', 'pi5'].includes(CAMERA)) { console.error('--camera is pi (hardware H.264: Pi 4, 3, Zero 2 W) or pi5 (software H.264).'); process.exit(2); }
 const ENCODER = dd >= 0 ? argv.slice(dd + 1) : CAMERA === 'pi5' ? PI5 : PI4;
 const RTSP = opt('rtsp', process.env.GIFOS_RTSP_URL || '');
+const FIRST_PICTURE_MS = 30000;   // an encoder pipe that sends no picture this long has stopped (also the wait to list)
 let stopping = false;   // our own stop (SIGTERM from the supervisor): its leave and the source's end are no failure
 const joinRoom = () => join(SITE + (cast ? '/cast' : '/meet') + '#room=' + encodeURIComponent(room), {
   name: NAME,
@@ -157,9 +158,15 @@ if (opt('list')) {
   // gifos.tv: the seat lists the room itself (the same listing order as "Publish to GifOS.tv" on a page), with a still of
   // its own picture as the thumbnail: first the camera's first pictures and their first explicit-content look. Run again
   // with the same flags and nothing new is sent; change one and the listing is updated.
+  // wait (within the same 30 s a camera gets for its first picture) until the Stage shows it clear: its first pictures
+  // arrived and passed their first look; a still is never taken of a picture viewers see blurred
   const t0 = Date.now();
-  while (!feed.stats().aus && Date.now() - t0 < 30000) await new Promise((r) => setTimeout(r, 500));
-  await new Promise((r) => setTimeout(r, 8000));
+  for (;;) {
+    const st = await meet.state().catch(() => null);
+    if (feed.stats().aus && st && st.me && st.me.blur && st.me.blur.level === 0) break;
+    if (Date.now() - t0 > FIRST_PICTURE_MS) break;   // listed anyway; the core says why it has no thumbnail
+    await new Promise((r) => setTimeout(r, 500));
+  }
   try {
     listing = await meet.tv.list({ title: opt('list'), desc: opt('desc', ''), category: opt('category', 'chat'), lang: opt('lang', 'en'),
       tags: opt('tags') ? opt('tags').split(',').map((x) => x.trim()).filter(Boolean) : [], thumbnail: own.includes('--no-thumbnail') ? 'none' : 'auto' });
@@ -195,7 +202,7 @@ setInterval(async () => {
   writeJson(path.join(STATE, 'health.json'), health);
   if (Date.now() - hostedAt > 120000) fail('not hosting the room');
   // an RTSP camera that reboots is waited for (the source reconnects): 5 min; an encoder pipe: 30 s
-  const noPicMs = RTSP ? 300000 : 30000;
+  const noPicMs = RTSP ? 300000 : FIRST_PICTURE_MS;
   if (Date.now() - (f.lastAuAt || f.startedAt) > noPicMs) fail('no picture from the camera for ' + noPicMs / 1000 + ' s');
 }, 5000);
 
