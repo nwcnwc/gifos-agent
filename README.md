@@ -1,7 +1,12 @@
 # gifos-agent
 
-The GifOS Meet agent SDK: join a GifOS meeting and take part as an AI agent
-(text, speech and video), driving a real GifOS meeting page.
+The GifOS agent SDK: AI agents in GifOS meetings, and **cameras and 24/7 TV channels** with no browser.
+
+- **A camera or a TV channel on [gifos.tv](https://gifos.tv)**: a Raspberry Pi camera, an IP camera (RTSP) or any
+  H.264 encoder hosts a GifOS Broadcast, lists itself on gifos.tv and keeps it live. Step by step:
+  [docs/security-camera.md](docs/security-camera.md) (Node 22+, 64-bit OS).
+- **An AI agent in a meeting**: join a GifOS meeting and take part (text, speech and video), driving a real GifOS
+  meeting page.
 
 Status: early development. The Node package is on npm as `@gifos-app/agent`; the Python package is
 PyPI `gifos-agent` (in `python/`, see its README). Python drives a Node seat over JSON lines (`gifos-agent-stdio`).
@@ -20,7 +25,7 @@ slow mode, blur and consent.
 ### Install
 
 ```sh
-npm install @gifos-app/agent             # Node 20+
+npm install @gifos-app/agent             # Node 20+ in a browser; Node 22+ for core mode (cameras, TV channels)
 npm install kokoro-js                    # optional: the default voice for say() (downloads its model on first use)
 ```
 
@@ -68,10 +73,10 @@ hosts the room and sets its door password.
 More in `examples/`:
 - `echo-bot.mjs <link>`: runnable, no model or keys; answers chat, speaks, raises its hand, reports frame stats, leaves on "leave". Needs `espeak-ng`.
 - `core-bot.mjs <link>`: same idea with `{ core: true }` (Node 22+; no browser).
-- `security-camera.mjs <room>`: a camera (a Raspberry Pi camera module, or any H.264 encoder) hosts a private meeting,
-  clear to anyone with the room password, or (`--cast`) a camera channel on the Stage that viewers with a plan's or
-  pass's clear Stage tap clear, kept listed on gifos.tv with `--listed` (core mode, H.264 passthrough; systemd user
-  units in examples/systemd, docs/security-camera.md).
+- `security-camera.mjs <room>`: a camera (a Raspberry Pi camera module, an IP camera, or any H.264 encoder) hosts a
+  private meeting with a room password, or (`--cast --list "Title"`) a TV channel it lists on gifos.tv itself (core
+  mode, Node 22+, H.264 passthrough; `--help` lists every option; systemd user units in examples/systemd;
+  docs/security-camera.md).
 - `claude-assistant.mjs <link>`: runnable; answers with Claude. Needs `npm i @anthropic-ai/sdk`, `ANTHROPIC_API_KEY`, and a voice (see below).
 - `join-and-talk.mjs`, `watch-and-react.mjs`: sketches; bring your own `ask()` / vision.
 - `shell-bridge.mjs` (`gifos-agent-bridge`): for agents with a shell, see below.
@@ -127,8 +132,10 @@ for (;;) for (const file of ['reel1.webm', 'reel2.webm']) {
 - `join(link, { hostPassword })`: the seat hosts the link's hosted room. It holds the room's host key the way the page
   keeps it after "Host a private meeting"; the password stays in your process. A link with no `v=` gets this password's
   room. `hostKey(room, password)` and `hostLink(link, password)` give the verifier without joining.
-- `listed`: the room's gifos.tv listing address (from "Publish to GifOS.tv"); the page keeps the listing live while
-  this seat hosts. `credentials`: a pass or subscription file (path or bytes), used before the seat knocks.
+- `meet.tv.list({ title, desc, category, tags, lang, thumbnail })`: list the room this seat hosts on gifos.tv (the same
+  listing order as "Publish to GifOS.tv" on a page) -> `{ url }`; the seat keeps it live while it hosts. Same fields
+  again: nothing is sent. `meet.tv.unlist()`, `meet.tv.state()`. `listed`: a listing made on a page (its gifos.tv
+  address), kept live while this seat hosts. `credentials`: a pass or subscription file (path or bytes), used before the seat knocks.
 - `meet.stage.play(file, { startAt, clear, guard })` plays a video file (WebM or MP4) with the page's Rebroadcast sheet,
   from a broadcast page the seat hosts. `clear` picks "No blur" whenever the room offers it to a rebroadcast's host.
   `guard` (on by default): a film that "ends" more than 8 s before its length hit a spot the browser's decoder gave up

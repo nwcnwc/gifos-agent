@@ -1,22 +1,24 @@
 # A GifOS camera as a systemd USER unit, one instance per camera: gifos-camera@<name>.service runs
-# examples/security-camera.mjs with ~/.config/gifos-camera/<name>.env (mode 600). Install:
+# examples/security-camera.mjs with ~/.config/gifos-camera/<name>.env (no secrets in it) and the host password in
+# ~/.config/gifos-camera/<name>.host-password (mode 600, read by the camera itself). Install:
 #   mkdir -p ~/.config/systemd/user ~/.config/gifos-camera
 #   cp gifos-camera@.service gifos-camera-watchdog@.service gifos-camera-watchdog@.timer ~/.config/systemd/user/
 #   cp camera-watchdog.sh ~/.config/gifos-camera/
-#   $EDITOR ~/.config/gifos-camera/porch.env && chmod 600 ~/.config/gifos-camera/porch.env
+#   (umask 077; $EDITOR ~/.config/gifos-camera/porch.host-password)   # the host password, one line
+#   $EDITOR ~/.config/gifos-camera/porch.env
 #   systemctl --user daemon-reload
 #   systemctl --user enable --now gifos-camera@porch.service gifos-camera-watchdog@porch.timer
 #   loginctl enable-linger "$USER"        # keeps it running with nobody logged in
+#   journalctl --user -u gifos-camera@porch -f    # its log (the gifos.tv address after --list, any error)
 # <name>.env, one VAR=value per line:
-#   GIFOS_HOST_PASSWORD=...     the host password of the room (required)
-#   GIFOS_ROOM_PASSWORD=...     the door password of a private camera (leave it out for a channel)
-#   GIFOS_AGENT=/opt/gifos-agent   the @gifos-app/agent package folder (the one holding examples/)
-#   NODE=/usr/bin/node          Node 22 or later
+#   NODE=/home/me/.local/node22/bin/node   Node 22 or later, by ABSOLUTE path: a unit does not get your login shell's
+#                               PATH (`command -v node` where `node -v` says v22 gives it)
+#   GIFOS_AGENT=/home/me/cam/node_modules/@gifos-app/agent   the package folder (the one holding examples/)
 #   CAMERA_ROOM=porch           the room name
-#   CAMERA_NAME=Porch camera    the name viewers see (default: the instance name)
-#   CAMERA_ARGS=--cast --credentials /home/me/pass.gif --listed https://gifos.tv/...   options of the example
-#   CAMERA_ENCODER=-- ffmpeg -loglevel error -rtsp_transport tcp -i rtsp://... -c copy -f h264 -
-#                               the encoder after "--" (default: rpicam-vid on a Raspberry Pi)
+#   CAMERA_NAME=Porch (Sam's camera)   the camera's name on its tile; must end with whose it is in parentheses
+#   CAMERA_ARGS=--cast --credentials /home/me/pass.gif --list "Porch"   options of the example (--help lists them);
+#                               a private camera: --room-password-file /home/me/.config/gifos-camera/porch.room-password
+#   CAMERA_ENCODER=-- ffmpeg ... -f h264 -   an encoder after "--" (default: the Pi camera module, Pi 5 or not)
 # A new GifOS release needs no restart: the core follows the site by itself and the camera opens again in the same room.
 # systemd starts it again when it exits (the encoder stopped, no picture, not hosting), the watchdog when health.json
 # goes stale (a process that hangs).
@@ -33,7 +35,8 @@ Environment=GIFOS_CORE_MODE=1
 # small boards: fewer malloc arenas (the core process gets the same from the SDK)
 Environment=MALLOC_ARENA_MAX=2
 WorkingDirectory=%h
-ExecStart=/bin/sh -c 'exec "$NODE" --max-semi-space-size=2 "$GIFOS_AGENT/examples/security-camera.mjs" "$CAMERA_ROOM" --state "%S/gifos-camera/%i" --name "$${CAMERA_NAME:-%i}" $CAMERA_ARGS $CAMERA_ENCODER'
+# eval: CAMERA_ARGS and CAMERA_ENCODER are read as a shell reads them, so a quoted title (--list "Front porch") stays one word
+ExecStart=/bin/sh -c 'eval "set -- $$CAMERA_ARGS $$CAMERA_ENCODER"; exec "$${NODE:?set NODE= in %E/gifos-camera/%i.env to the absolute path of Node 22}" --max-semi-space-size=2 "$$GIFOS_AGENT/examples/security-camera.mjs" "$$CAMERA_ROOM" --host-password-file "%E/gifos-camera/%i.host-password" --state "%S/gifos-camera/%i" --name "$${CAMERA_NAME:-%i}" "$$@"'
 Restart=always
 RestartSec=5
 TimeoutStopSec=20
@@ -41,8 +44,10 @@ TimeoutStopSec=20
 # note go out); whatever is left gets SIGKILL after TimeoutStopSec. control-group would kill the core child at once.
 KillMode=mixed
 Nice=5
-MemoryHigh=600M
-MemoryMax=800M
+# the explicit-content check holds about 650 MB while its models are loaded (Pi 5, both models); a Pi 5 software
+# encoder adds about 150 MB. Lower these on a small board (it then runs the first model only, docs/security-camera.md).
+MemoryHigh=1200M
+MemoryMax=1500M
 StandardOutput=journal
 StandardError=journal
 

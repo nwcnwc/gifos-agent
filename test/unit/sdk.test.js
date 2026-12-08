@@ -214,3 +214,16 @@ test('useCredentials(bytes) sends base64 under gif_b64; useCredentials(path) rea
     await fs.unlink(credPath);
   }
 });
+
+test('meet.tv: lists through the core action; a release without it gives the interim path in a sentence', async () => {
+  const t = fakeTransport({ 'tv.list': (a) => ({ ok: true, url: 'https://gifos.tv/porch/0123456789abcdef', got: a }) });
+  const meet = new Meeting(t);
+  const r = await meet.tv.list({ title: 'Porch' });
+  assert.equal(r.url, 'https://gifos.tv/porch/0123456789abcdef');
+  assert.deepEqual(r.got, { title: 'Porch' });
+  assert.ok(ACTIONS.includes('tv.list') && ACTIONS.includes('tv.unlist') && ACTIONS.includes('tv.state'));
+  const old = new Meeting(fakeTransport({ 'tv.list': { ok: false, error: 'No such action: tv.list.' } }));
+  await assert.rejects(old.tv.list({ title: 'Porch' }), /cannot list a room from a seat yet.*Publish to GifOS\.tv.*--listed/);
+  const other = new Meeting(fakeTransport({ 'tv.unlist': { ok: false, error: 'Only the room\'s host can list it.' } }));
+  await assert.rejects(other.tv.unlist(), /^Error: Only the room's host/);
+});

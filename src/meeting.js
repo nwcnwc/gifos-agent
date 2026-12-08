@@ -54,6 +54,25 @@ export class Meeting {
       data: (op, collection, key, value) => this.call('app.data', { op, collection, key, value }),
     };
     this.agenda = { next: () => this.call('agenda.next'), set: (items) => this.call('agenda.set', { items }) };
+    // gifos.tv: list the room this seat hosts, as "Publish to GifOS.tv" does on a page (the core's own listing order).
+    //   list({ title, desc, category, tags, lang, tip, thumbnail: 'auto' | 'none' }) -> { url, delisted, thumb, thumbNote, unchanged }
+    //   unlist() -> {}    state() -> { listed, url, onAir, delisted }
+    this.tv = {
+      list: (f) => self._tv('tv.list', f || {}),
+      unlist: () => self._tv('tv.unlist', {}),
+      state: () => self._tv('tv.state', {}),
+    };
+  }
+
+  async _tv(name, args) {
+    try { return await this.call(name, args); } catch (e) {
+      if (/^No such action: tv\./.test(e.message)) {
+        throw new Error('This GifOS release cannot list a room from a seat yet. List it once from any browser: open the room\'s link, ' +
+          'tap Host password, then Publish to GifOS.tv in the Stream link card; then give the address it shows as listed (--listed <url>). ' +
+          'The seat keeps that listing live.');
+      }
+      throw e;
+    }
   }
 
   async call(name, args) {

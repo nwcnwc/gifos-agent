@@ -22,6 +22,7 @@ export const ACTIONS = [
   'audio.in.open', 'audio.in.close',
   'video.in.open', 'video.in.close',
   'video.out.open', 'video.out.write', 'video.out.close',
+  'tv.list', 'tv.unlist', 'tv.state',
 ];
 
 // A name must say whose agent it is: "Ada (Sam's assistant)". A bare "Sam" is refused.

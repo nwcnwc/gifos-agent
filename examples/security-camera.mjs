@@ -1,63 +1,121 @@
 #!/usr/bin/env node
-// A camera on GifOS: a small computer with a camera (a Raspberry Pi with its camera module, or any H.264 encoder: an IP
-// camera through ffmpeg) hosts a room and shows its camera there, with no browser and no re-encode. Two ways:
-//   - a PRIVATE camera (a security camera): a hosted meeting with a room password. Viewers open the link, type the
-//     password and see the camera clear (a hosted room with a password, its host present, the camera's own No blur).
-//   - a camera CHANNEL (--cast): a broadcast on the Stage for anyone with the link, no room password. With a paid
-//     plan or pass (--credentials) the Stage may be clear: each viewer taps the blurred Stage once to see it clear.
-//     --listed keeps the room's gifos.tv listing live while the camera hosts it (list it once with Publish to GifOS.tv
-//     or the listing tool; that gives the address).
-// Viewers need no camera of their own either way.
-//
-//   GIFOS_CORE_MODE=1 GIFOS_HOST_PASSWORD=... [GIFOS_ROOM_PASSWORD=...] node security-camera.mjs <room>
-//        [--site https://gifos.app] [--state ./state] [--name "Porch (Sam's camera)"]
-//        [--cast] [--credentials pass.gif] [--listed https://gifos.tv/...]
-//        [--core-key <base64 public key>]   a site of your own, its core signed with your key
-//        [--file test.h264 [--fps 15]]        play a raw H.264 file instead of the camera (a test)
-//        [--rtsp rtsp://user:pass@cam/path]   an IP camera's RTSP stream (H.264), passed on with no re-encode;
-//           [--rtsp-transport tcp|udp|auto] [--rtsp-audio]   the URL can also come from GIFOS_RTSP_URL (keeps the
-//           camera's password out of the process list); --rtsp-audio carries the camera's G.711 sound
-//        [-- <encoder command ...>]           the encoder, writing Annex B H.264 to stdout. Default (Raspberry Pi):
-//           rpicam-vid -t 0 -n --codec h264 --inline --intra 15 --profile baseline --level 4 --width 1280 --height 720
-//                      --framerate 15 -b 1200000 -o -
-//
-// --inline repeats the parameter sets before every keyframe (a viewer can start at any of them); --intra 15 makes one
-// keyframe a second, which bounds how long a viewer who lost the picture waits (a pipe cannot ask the encoder for one).
-// Needs Node 22 or later (core mode).
-//
-// It writes <state>/health.json every few seconds and exits non-zero when it cannot keep the camera on the air (the
-// encoder stopped, no picture for 30 s, or not the room's host for two minutes): run it under a supervisor that starts
-// it again (examples/systemd: a user unit, a watchdog and its timer; docs/security-camera.md). A new GifOS release
-// needs no restart: when the seat's core must move (the meet floor rises past it; a camera on the air or on a paid
-// plan is otherwise not interrupted by an ordinary release) it comes back in the same room on the new signed core
-// ('rejoined'), and pipeCamera opens the camera again there; the encoder keeps running (a short gap for viewers).
+// A camera on GifOS with no browser: a small computer with a camera (a Raspberry Pi camera module, an IP camera over
+// RTSP, or any H.264 encoder) hosts a room and shows its camera there, with no re-encode on the way. Two ways:
+//   - a PRIVATE camera (a security camera): a hosted meeting with a room password; viewers type it and see it clear.
+//   - a camera CHANNEL (--cast): a broadcast on the Stage anyone with the link can watch, listed on gifos.tv with --list.
+// Full guide: docs/security-camera.md (https://github.com/nwcnwc/gifos-agent/blob/main/docs/security-camera.md).
+// Run with --help for every option.
 import fs from 'node:fs';
 import path from 'node:path';
 import { join, h264File, h264Process, pipeCamera, rtspCamera } from '../src/index.js';   // in your own project: from '@gifos-app/agent'
+
+const HELP = `A GifOS camera or TV channel with no browser. Needs Node 22 or later and GIFOS_CORE_MODE=1.
+
+  GIFOS_CORE_MODE=1 node security-camera.mjs <room> --host-password-file <file> [options] [-- <encoder ...>]
+
+The room and who sees it:
+  <room>                     the room's name (1 to 64 characters, no / or &); with the host password it is your room
+  --host-password-file F     the host password, from a file (chmod 600; or GIFOS_HOST_PASSWORD). The camera
+                             becomes the room's host.
+  --room-password-file F     a PRIVATE camera: the room password viewers type (or GIFOS_ROOM_PASSWORD)
+  --cast                     a CHANNEL instead: a broadcast on the Stage, no room password
+  --credentials pass.gif     a plan's subscription file or a pass: with "clear Stage" viewers can see the camera clear
+  --name "Porch (Sam's camera)"   the camera's name on its tile. It MUST end with whose it is in parentheses;
+                             or give --name Porch --owner Sam. At most 40 characters. This is the seat's name in the
+                             room, not the gifos.tv title (that is --list).
+
+gifos.tv (with --cast):
+  --list "Title"             list the channel on gifos.tv and keep it live while the camera runs; prints the address.
+                             Run again with the same flags: nothing new is sent. Change one: the listing is updated.
+  --desc "..." --category chat --tags a,b,c --lang en   what gifos.tv shows (categories: talk music gaming faith family
+                             education news sports tech art business film chat)
+  --no-thumbnail             the standard picture instead of a still of the camera
+  --unlist                   take the listing off gifos.tv
+  --listed https://gifos.tv/...   keep a listing made on a page (Publish to GifOS.tv) live instead of --list
+
+The camera (default: the Raspberry Pi camera module, picked by the board):
+  --camera pi                hardware H.264 (Pi 4, Pi 3, Pi Zero 2 W): rpicam-vid --codec h264 --inline
+  --camera pi5               a Pi 5 (no H.264 encoder): rpicam-vid --codec yuv420 into ffmpeg libx264
+                             (ultrafast, zerolatency, baseline, no B-frames, repeat-headers). Needs ffmpeg.
+  --size 1280x720 --fps 15 --bitrate 1200000   picture size, rate and bits per second (one keyframe a second)
+  --rotate 180 | --hflip | --vflip              a camera mounted upside down or mirrored
+  --rtsp rtsp://user:pass@cam/path   an IP camera (H.264), passed on as it is; better: GIFOS_RTSP_URL (keeps the
+                             camera's password out of the process list). [--rtsp-transport tcp|udp|auto] [--rtsp-audio]
+  --file test.h264 [--fps 15]   play a raw H.264 file (a test)
+  -- <encoder ...>           any program writing Annex B H.264 to stdout (baseline, no B-frames, parameter sets
+                             before every keyframe, a keyframe every second)
+
+Running it:
+  --state DIR                its profile (person key, host key, listing) and health.json (default ./state)
+  --site https://gifos.app   [--core-key <base64>] a site of your own, its core signed with your key
+
+It writes <state>/health.json every 5 s and exits non-zero when it cannot keep the camera on the air (the encoder
+stopped, no picture for 30 s, not the room's host for two minutes): run it under systemd (examples/systemd).
+GifOS releases need no restart: the seat follows the site by itself.`;
 
 const argv = process.argv.slice(2);
 const dd = argv.indexOf('--');
 const own = dd >= 0 ? argv.slice(0, dd) : argv;
 const opt = (k, d) => { const i = own.indexOf('--' + k); return i >= 0 ? own[i + 1] : d; };
+if (own.includes('--help') || own.includes('-h')) { console.log(HELP); process.exit(0); }
+// Core mode runs the meeting's core in Node's permission-model sandbox: Node 22 or later. Said first, before anything
+// else, because under systemd the PATH is not your login shell's (give the unit an absolute path to Node 22).
+if (+process.versions.node.split('.')[0] < 22) {
+  console.error('This camera needs Node 22 or later; this is Node ' + process.versions.node + ' (' + process.execPath + ').\n' +
+    'Install Node 22 and run it by its absolute path (`command -v node` in the shell where `node -v` says v22), also in a systemd unit.');
+  process.exit(2);
+}
+// A secret from a file (mode 600), so it is never on a command line or copied into an environment file; else the environment.
+const secret = (flag, env) => {
+  const f = opt(flag);
+  if (!f) return process.env[env] || '';
+  try { return fs.readFileSync(f, 'utf8').trim(); } catch (e) { console.error('Cannot read --' + flag + ' ' + f + ': ' + e.message); process.exit(2); }
+};
 const room = own[0];
-const hostPassword = process.env.GIFOS_HOST_PASSWORD || '';
-const roomPassword = process.env.GIFOS_ROOM_PASSWORD || '';
+const hostPassword = secret('host-password-file', 'GIFOS_HOST_PASSWORD');
+const roomPassword = secret('room-password-file', 'GIFOS_ROOM_PASSWORD');
 const cast = own.includes('--cast');
+if ((opt('list') || own.includes('--unlist')) && !cast) { console.error('--list and --unlist are for a channel: add --cast.'); process.exit(2); }
 if (!room || room.startsWith('--') || !hostPassword || (!roomPassword && !cast)) {
-  console.error('usage: GIFOS_CORE_MODE=1 GIFOS_HOST_PASSWORD=... GIFOS_ROOM_PASSWORD=... node security-camera.mjs <room> [--file x.h264] [-- encoder ...]\n' +
-    '   or: GIFOS_CORE_MODE=1 GIFOS_HOST_PASSWORD=... node security-camera.mjs <room> --cast [--credentials pass.gif] [--listed URL] [...]');
+  console.error((!room || room.startsWith('--') ? 'Give the room name first.' : !hostPassword ? 'Give the host password: --host-password-file <file> (or GIFOS_HOST_PASSWORD).' :
+    'A private camera needs a room password (--room-password-file <file> or GIFOS_ROOM_PASSWORD); a channel needs --cast.') + '\n\n' + HELP);
   process.exit(2);
 }
 const SITE = opt('site', 'https://gifos.app').replace(/\/+$/, '');
 const STATE = path.resolve(opt('state', 'state'));
-const NAME = opt('name', 'Camera (a GifOS security camera)');
+// The seat's name (its tile on the Stage) must say whose it is: "Porch (Sam's camera)". --owner Sam adds that part.
+const NAME = (() => {
+  const n = String(opt('name', 'Camera')).trim(), o = String(opt('owner', '')).trim();
+  if (/\([^()]*\S[^()]*\)\s*$/.test(n)) return n;
+  if (o) return n + ' (' + o + '\u2019s camera)';
+  if (!opt('name')) return 'Camera (a GifOS camera)';
+  console.error('--name must say whose camera it is, such as --name "' + n + ' (Sam\'s camera)", or add --owner Sam.');
+  process.exit(2);
+})();
 fs.mkdirSync(STATE, { recursive: true });
 const log = (ev, o) => console.log(JSON.stringify({ t: new Date().toISOString(), ev, ...o }));
 const writeJson = (f, o) => { fs.writeFileSync(f + '.tmp', JSON.stringify(o)); fs.renameSync(f + '.tmp', f); };
 const fail = (m) => { log('fatal', { m }); writeJson(path.join(STATE, 'health.json'), { t: Date.now(), ok: false, why: m }); process.exit(1); };
 
-const ENCODER = dd >= 0 ? argv.slice(dd + 1) : ['rpicam-vid', '-t', '0', '-n', '--codec', 'h264', '--inline', '--intra', '15', '--profile', 'baseline',
-  '--level', '4', '--width', '1280', '--height', '720', '--framerate', '15', '-b', '1200000', '-o', '-'];
+// The built-in Raspberry Pi camera lines (--camera pi | pi5; picked by the board when not given). A Pi 4, 3 or Zero 2 W
+// encodes H.264 in hardware; a Pi 5 has no H.264 encoder, so rpicam-vid hands raw pictures to ffmpeg's libx264
+// (ultrafast, zerolatency, baseline, no B-frames, the parameter sets before every keyframe).
+const piModel = (() => { try { return fs.readFileSync('/proc/device-tree/model', 'utf8'); } catch (e) { return ''; } })();
+const CAMERA = opt('camera', /Raspberry Pi 5/.test(piModel) ? 'pi5' : 'pi');
+const [W, H] = String(opt('size', '1280x720')).split('x').map(Number);
+const FPS = +opt('fps', 15), BPS = +opt('bitrate', 1200000);
+const ROT = String(opt('rotate', '0'));
+if (!['0', '180'].includes(ROT)) { console.error('--rotate is 0 or 180 (the camera turns pictures only by 180; mount it so).'); process.exit(2); }
+const flips = [...(ROT === '180' || own.includes('--hflip') ? ['--hflip'] : []), ...(ROT === '180' || own.includes('--vflip') ? ['--vflip'] : [])];
+if (ROT === '180' && (own.includes('--hflip') || own.includes('--vflip'))) { console.error('--rotate 180 already flips both ways; give it alone.'); process.exit(2); }
+if (!(W > 0 && H > 0 && FPS > 0 && BPS > 0)) { console.error('--size is WxH (1280x720), --fps and --bitrate numbers.'); process.exit(2); }
+const PI4 = ['rpicam-vid', '-t', '0', '-n', ...flips, '--codec', 'h264', '--inline', '--intra', String(FPS), '--profile', 'baseline',
+  '--level', '4', '--width', String(W), '--height', String(H), '--framerate', String(FPS), '-b', String(BPS), '-o', '-'];
+const PI5 = ['sh', '-c', 'rpicam-vid -t 0 -n ' + flips.join(' ') + ` --width ${W} --height ${H} --framerate ${FPS} --codec yuv420 -o - 2>/dev/null` +
+  ` | ffmpeg -loglevel error -f rawvideo -pix_fmt yuv420p -s ${W}x${H} -r ${FPS} -i - -c:v libx264 -preset ultrafast -tune zerolatency` +
+  ` -profile:v baseline -bf 0 -g ${FPS} -b:v ${Math.round(BPS / 1000)}k -maxrate ${Math.round(BPS / 1000)}k -bufsize ${Math.round(BPS / 1000)}k -x264-params repeat-headers=1 -f h264 -`];
+if (!['pi', 'pi5'].includes(CAMERA)) { console.error('--camera is pi (hardware H.264: Pi 4, 3, Zero 2 W) or pi5 (software H.264).'); process.exit(2); }
+const ENCODER = dd >= 0 ? argv.slice(dd + 1) : CAMERA === 'pi5' ? PI5 : PI4;
 const RTSP = opt('rtsp', process.env.GIFOS_RTSP_URL || '');
 let stopping = false;   // our own stop (SIGTERM from the supervisor): its leave and the source's end are no failure
 // an RTSP camera reconnects on its own (backoff 1..30 s) and only ends when stopped or when it sends no H.264
@@ -79,6 +137,20 @@ const meet = await join(SITE + (cast ? '/cast' : '/meet') + '#room=' + encodeURI
   profile: path.join(STATE, 'profile'),
 });
 log('joined', { link: meet.link });
+let listing = null;
+if (opt('list') || own.includes('--unlist')) {
+  // gifos.tv: the seat lists the room itself (the same listing order as "Publish to GifOS.tv" on a page). Run again with
+  // the same flags and nothing new is sent; change a flag and the listing is updated. --unlist takes it off gifos.tv.
+  try {
+    if (own.includes('--unlist')) { await meet.tv.unlist(); log('unlisted', {}); }
+    else {
+      listing = await meet.tv.list({ title: opt('list'), desc: opt('desc', ''), category: opt('category', 'chat'), lang: opt('lang', 'en'),
+        tags: opt('tags') ? opt('tags').split(',').map((x) => x.trim()).filter(Boolean) : [], thumbnail: own.includes('--no-thumbnail') ? 'none' : 'auto' });
+      console.log('Listed on gifos.tv: ' + listing.url + (listing.thumbNote ? ' (' + listing.thumbNote + ')' : ''));
+      log('listed', { url: listing.url, unchanged: !!listing.unchanged });
+    }
+  } catch (e) { log('listing', { error: e.message }); console.error(e.message); }   // the camera stays on the air either way
+}
 const feed = await pipeCamera(meet, source);   // No blur: the camera consents to clear video
 log('camera', { on: true });
 if (RTSP && own.includes('--rtsp-audio')) {          // the camera's G.711 sound on the seat's voice (8 kHz, sent in 100 ms pieces)
@@ -104,6 +176,7 @@ setInterval(async () => {
   const f = feed.stats();
   if (st && st.joined && st.me && st.me.admin) hostedAt = Date.now();
   const health = { t: Date.now(), ok: true, joined: !!(st && st.joined), host: !!(st && st.me && st.me.admin), people: st && st.people ? st.people.length : 0, pictures: f.aus, bytes: f.bytes, keyframeAsks: f.asks, lastPictureMsAgo: f.lastAuAt ? Date.now() - f.lastAuAt : null, rejoins, cameraReopens: f.reopens, rssMb: Math.round(process.memoryUsage().rss / 1048576) };
+  if (listing) health.listing = listing.url;
   if (source.stats) { health.rtsp = source.stats(); if (health.rtsp.problem) health.problem = health.rtsp.problem; }   // e.g. B-frames, a refused password
   writeJson(path.join(STATE, 'health.json'), health);
   if (Date.now() - hostedAt > 120000) fail('not hosting the room');
