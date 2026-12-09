@@ -40,7 +40,8 @@ module.exports = {
           if (!joined) return { ok: false, error: 'Not in the meeting yet.' };
           opened++; port = 'v' + boot + '.' + opened; return { ok: true, port, blur: a.blur };
         }
-        if (name === 'video.out.close') return { ok: true };
+        // as the site's contract closes a port (meet-agent.js closePort): the agent hears port.closed
+        if (name === 'video.out.close') { if (a.port === port) { port = null; emit('port.closed', { port: a.port, why: 'closed' }); } return { ok: true }; }
         if (name === 'state') return { ok: true, state: { joined, boot, opened, written, port } };
         return { ok: false, error: 'No such action: ' + name };
       },

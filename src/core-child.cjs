@@ -194,7 +194,9 @@ async function start(msg) {
     // the signed core's build: the release this seat runs (the core's update rule compares the site's floor with it)
     release: typeof cfg.release === 'string' ? cfg.release : undefined,
     followReleases: cfg.followReleases !== false,
-    onReload: (info) => { camClose(); send({ t: 'reload', info: plain(info) || {}, session: plain(session) || {} }); },
+    // The seat is leaving for a new core: its encoded source ends here, but the camera is not CLOSED (no video.out.close,
+    // no port.closed 'closed'): it is the seat's camera still, and the Meeting opens it again on the seat that comes back.
+    onReload: (info) => { if (cam) { const c = cam; cam = null; try { c.src.close(); } catch (e) {} } send({ t: 'reload', info: plain(info) || {}, session: plain(session) || {} }); },
     media: webrtc && cfg.opus && site.files && site.files.nodeMedia ? nodeMedia(cfg, site.files.nodeMedia) : undefined,   // the Node media plane (a core that has one)
     log: cfg.log ? (lvl, ...a) => send({ t: 'log', a: [String(lvl)].concat(a.map((x) => String((x && x.stack) || x).slice(0, 2000))) }) : undefined,
     globals,
