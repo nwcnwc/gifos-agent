@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.1
+
+- A camera stays on the air through a GifOS release. When a core seat moves to a new release it now says `rejoined`
+  only once it is seated again (`rejoining` marks the start, `seated` is in the event), and every port opened through
+  the Meeting (the H.264 camera, `audio.out`, `video.out`, `audio.in`, `video.in`) opens again on the new seat with the
+  same settings and the same handle. Before, a camera whose seat took more than a few seconds to knock stayed off for
+  viewers while the encoder kept running. New events: `port.reopened`, `port.lost`.
+- `pipeCamera` keeps one camera handle for the feed's life; `stats()` adds `sent`, `lastSentAt` and `live`.
+- `examples/security-camera.mjs`: logs `camera on` again after a rejoin, writes `sent`, `live` and `lastSentMsAgo` to
+  health.json, and exits (for its supervisor to restart it) when the camera has been off the air for two minutes.
+- Python 0.3.1: `audio_in()` opens again after a rejoin, and the same iterator goes on.
+
 ## 0.8.0
 
 - Core mode is on by default: `join(url, { core: true })` runs the meeting's signed core in a sandboxed child with the Node

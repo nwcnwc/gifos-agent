@@ -147,9 +147,11 @@ for (;;) for (const file of ['reel1.webm', 'reel2.webm']) {
 A seat held for hours must follow the site: after a GifOS release raises the meet floor or changes the link
 grammar, an old page sits in a room fresh pages never reach. A core seat (`core: true`) follows by itself: the
 meeting's own update rule moves it when the meet floor rises, an emergency release is out, the relay turns its old
-version away, or a new release is live. The seat fetches the new signed core and comes back in the same meeting; the
-Meeting emits `rejoined` ({ reason, from, to }), its open ports end (open the camera or audio again if you want them;
-nothing comes back on by itself), and `joined` follows. `followReleases: false` moves it only for the meet floor and an
+version away, or a new release is live. The seat fetches the new signed core and comes back in the same meeting:
+`rejoining` ({ reason, from }) when it starts to move, `joined`, then `rejoined` ({ reason, from, to, seated }) once it
+is seated again. Every port you opened through the Meeting (the camera, `audio.out`, `video.out`, `audio.in`,
+`video.in`) opens again there with the same settings and keeps its handle; `port.reopened` ({ kind, port }) says so, and
+a port the seat refuses to open again ends with `port.lost` ({ kind, error }). `followReleases: false` moves it only for the meet floor and an
 emergency. A seat sent to the door (the host changed the password, or banned it) emits `left` ({ reason:
 'password-changed' }) and ends: join again with the new password.
 
