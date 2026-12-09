@@ -105,7 +105,8 @@ function profileStore(dir) {
 // its host for one reload. Here a reload is a new core process: the signed core is fetched again (the live release's own
 // folder first, /versions/<x>/, then the site root), checked, and the seat comes back in the same meeting with the same
 // profile and session (the room holds it by its reload mark). The operator sees 'rejoined' { reason, from, to } (the core
-// builds); its open ports end (a camera never comes back by itself), and a 'joined' follows. followReleases: false keeps a
+// builds) once the seat is seated again ('rejoining' { reason, from } when it starts to move). Ports opened through the
+// Meeting open again there by themselves (meeting.js PORTS OUTLIVE THE SEAT): a camera, a voice, ears. followReleases: false keeps a
 // seat on its release until the floor or an emergency moves it (the update bar's Update is then the operator's).
 // THE DOOR. A seat sent to the door (the host changed the password, banned it, or it opened a hosted room) is out of the
 // meeting: 'left' { reason } fires, and the seat ends. With a new password the operator joins again.
@@ -164,13 +165,13 @@ export async function coreTransport(url, cfg = {}) {
   let onEv = null, readyAt = 0, failed = '', closed = false, exited = false, leftSent = false;
   let cur = null, restarting = null;
   const restarts = [];
-  const early = [], waiting = new Map(), readyWait = new Set();
+  const early = [], waiting = new Map(), readyWait = new Set(), seatWait = new Set();
   let nextId = 0;
   const push = (ev) => {
     if (ev.type === 'left') { if (leftSent) return; leftSent = true; }
     if (onEv) onEv(ev); else early.push(ev);
   };
-  const settleAll = (why) => { for (const res of waiting.values()) res({ ok: false, error: why }); waiting.clear(); for (const f of readyWait) f(); readyWait.clear(); };
+  const settleAll = (why) => { for (const res of waiting.values()) res({ ok: false, error: why }); waiting.clear(); for (const f of readyWait) f(); readyWait.clear(); for (const f of [...seatWait]) f(); };
   const sendNow = (child, m) => new Promise((res, rej) => { try { child.send(m, (e) => (e ? rej(e) : res())); } catch (e) { rej(e); } });
 
   // THE SIGNED CORE, from the release's own folder when one is named (an update), else the site root.
@@ -206,7 +207,7 @@ export async function coreTransport(url, cfg = {}) {
       // before the core runs, so the core still sees an empty environment.
       env: { MALLOC_ARENA_MAX: '2' }, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], serialization: 'json',
     });
-    const me = { child, build: core.build };
+    const me = { child, build: core.build, seated: false };
     child.stdout.on('data', childLog);
     child.stderr.on('data', childLog);
     const mine = () => cur === me;
@@ -216,7 +217,10 @@ export async function coreTransport(url, cfg = {}) {
       if (msg.t === 'store') { store.apply(msg.k, msg.v); return; }   // the profile is one, whichever process wrote it
       if (!mine()) return;
       if (msg.t === 'xv') { xvServe(child, msg); return; }
-      if (msg.t === 'ev' && typeof msg.type === 'string') push({ type: msg.type, data: msg.data });
+      if (msg.t === 'ev' && typeof msg.type === 'string') {
+        if (msg.type === 'joined' && !me.seated) { me.seated = true; for (const f of seatWait) f(); seatWait.clear(); }
+        push({ type: msg.type, data: msg.data });
+      }
       else if (msg.t === 'reply') { const res = waiting.get(msg.id); if (res) { waiting.delete(msg.id); res(msg.r && typeof msg.r === 'object' ? msg.r : { ok: false, error: 'The meeting answered something that cannot be carried.' }); } }
       else if (msg.t === 'ready') { readyAt = Date.now(); for (const f of readyWait) f(); readyWait.clear(); }
       else if (msg.t === 'fail') { failed = String(msg.error || 'The meeting core stopped.').slice(0, 500); settleAll(failed); }
@@ -266,6 +270,8 @@ export async function coreTransport(url, cfg = {}) {
     restarts.push(now);
     readyAt = 0;
     const from = me.build;
+    // the seat is moving: what it had on is off the air until it is back (the Meeting holds its ports meanwhile)
+    push({ type: 'rejoining', data: { reason, from } });
     restarting = (async () => {
       try { old.disconnect(); } catch (e) {}   // its participant stopped; the process ends
       let next;
@@ -279,8 +285,21 @@ export async function coreTransport(url, cfg = {}) {
       if (closed) { try { next.child.disconnect(); } catch (e) {} restarting = null; return; }
       cur = next; restarting = null;
       await waitReady(60000).catch(() => {});
-      if (cur === next && !closed) push({ type: 'rejoined', data: { reason, from, to: next.build } });
+      // 'rejoined' once the seat is SEATED again (its own 'joined'), not when its agent API is up: the knock (proof of work,
+      // the door) takes seconds more, and nothing can be opened on a seat that is not in the meeting yet. A seat not back
+      // within the first join's own limit is said to be back anyway (seated: false), so the operator hears of it.
+      await waitSeated(next, 120000);
+      if (cur === next && !closed) push({ type: 'rejoined', data: { reason, from, to: next.build, seated: next.seated } });
     })();
+  }
+
+  function waitSeated(me, lim) {
+    return new Promise((res) => {
+      if (me.seated || failed || exited || closed) return res();
+      const t = setTimeout(done, lim);
+      function done() { clearTimeout(t); seatWait.delete(done); res(); }
+      seatWait.add(done);
+    });
   }
 
   function waitReady(lim) {

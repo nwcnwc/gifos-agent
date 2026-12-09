@@ -54,12 +54,11 @@ test('h264File: plays from the first IDR; keyframe() jumps to the next IDR at on
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test("pipeCamera: the camera opens again on the seat that came back (rejoined), the source keeps running and is asked for a keyframe", async () => {
-  const handlers = new Map(), opened = [];
+test("pipeCamera: one camera handle for the feed's life; a rejoin (the Meeting reopens the camera) asks the source for a keyframe, never restarts it, and pictures off the air are dropped", async () => {
+  const opened = [];
+  let live = true, reopenFn = null;
   const meet = {
-    on(t, fn) { if (!handlers.has(t)) handlers.set(t, new Set()); handlers.get(t).add(fn); return () => handlers.get(t).delete(fn); },
-    emit(t, d) { for (const fn of handlers.get(t) || []) fn(d); },
-    video: { out: { open: async (o) => { const c = { o, got: [], closed: false, kf: null, write(au) { c.got.push(au); }, onKeyframe(fn) { c.kf = fn; return () => { c.kf = null; }; }, close: async () => { c.closed = true; } }; opened.push(c); return c; } } },
+    video: { out: { open: async (o) => { const c = { o, got: [], closed: false, kf: null, get live() { return live; }, write(au) { if (!live) return false; c.got.push(au); return true; }, onKeyframe(fn) { c.kf = fn; return () => { c.kf = null; }; }, onReopen(fn) { reopenFn = fn; return () => { reopenFn = null; }; }, close: async () => { c.closed = true; } }; opened.push(c); return c; } } },
   };
   let onAu = null, starts = 0, stops = 0, kfs = 0;
   const source = { start(f) { starts++; onAu = f; }, keyframe() { kfs++; return true; }, stop() { stops++; } };
@@ -68,20 +67,18 @@ test("pipeCamera: the camera opens again on the seat that came back (rejoined), 
   onAu(Buffer.from([1]), 1);
   opened[0].kf("pli");
   assert.equal(kfs, 1, "a viewer keyframe ask reaches the source");
-  meet.emit("rejoined", { reason: "update" });
-  onAu(Buffer.from([2]), 2);                       // while it reopens: dropped, not written to the dead port
-  await new Promise((r) => setTimeout(r, 20));
-  assert.equal(opened.length, 2, "opened again on the new seat");
+  live = false;                                    // the seat is moving to a new core
+  onAu(Buffer.from([2]), 2);                       // off the air: dropped
+  assert.equal(feed.stats().live, false);
+  live = true; reopenFn({ port: "camera:2" });     // the Meeting opened it again on the seat that came back
   assert.equal(kfs, 2, "the new links start at a keyframe");
   onAu(Buffer.from([3]), 3);
-  assert.deepEqual(opened[0].got.map((b) => b[0]), [1]);
-  assert.deepEqual(opened[1].got.map((b) => b[0]), [3]);
+  assert.equal(opened.length, 1, "pipeCamera never opens a second camera: the handle follows the seat");
+  assert.deepEqual(opened[0].got.map((b) => b[0]), [1, 3]);
   const st = feed.stats();
-  assert.equal(st.reopens, 1); assert.equal(st.dropped, 1); assert.equal(st.aus, 3);
+  assert.equal(st.reopens, 1); assert.equal(st.dropped, 1); assert.equal(st.aus, 3); assert.equal(st.sent, 2); assert.equal(st.live, true);
   assert.equal(starts, 1, "the encoder is never restarted for a rejoin"); assert.equal(stops, 0);
-  opened[1].kf("pli"); assert.equal(kfs, 3, "the new port keyframe asks reach the source");
   await feed.stop();
-  assert.equal(stops, 1); assert.ok(opened[1].closed);
-  meet.emit("rejoined", {}); await new Promise((r) => setTimeout(r, 20));
-  assert.equal(opened.length, 2, "a stopped feed opens nothing");
+  assert.equal(stops, 1); assert.ok(opened[0].closed);
+  assert.equal(reopenFn, null, "a stopped feed hears no more reopens");
 });

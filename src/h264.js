@@ -116,42 +116,29 @@ export function h264File(file, o = {}) {
 
 // Open the seat's H.264 camera and feed it from a source. o: { blur (0 = No blur, the default) }.
 // THE CAMERA OUTLIVES A REJOIN. A core seat follows the site by itself: a new release (or a freeze resume) moves it into a
-// new core process, and the old seat's camera port ends with it ('rejoined'). The source keeps running (an encoder is never
-// restarted for it): the camera opens again on the seat that came back, asks the source for a keyframe so the new links
-// start at once, and pictures that arrive while it reopens are dropped (st.dropped). stats().reopens counts the moves.
+// new core process. The Meeting opens the camera again on the seat that came back once it is seated, however long the
+// knock takes (meeting.js PORTS OUTLIVE THE SEAT); the source keeps running (an encoder is never restarted for it), is
+// asked for a keyframe so the new links start at once, and pictures that arrive while the camera is off the air are
+// dropped (st.dropped). stats(): aus (pictures from the source), sent (pictures that went out), lastAuAt (the source's
+// last), lastSentAt (the last one on the air), live (the camera is on the air now), reopens (rejoins it came back from).
 export async function pipeCamera(meet, source, o = {}) {
   const blur = o.blur === undefined ? 0 : o.blur;
-  const st = { aus: 0, bytes: 0, asks: 0, dropped: 0, reopens: 0, startedAt: Date.now(), lastAuAt: 0 };
-  let cam = null, offKf = null, stopped = false, opening = null;
-  const open = async () => {
-    const c = await meet.video.out.open({ codec: 'h264', blur });
-    if (offKf) offKf();
-    offKf = c.onKeyframe(() => { st.asks++; try { source.keyframe(); } catch (e) {} });
-    cam = c;
-    return c;
-  };
-  await open();
-  const offRejoin = meet.on('rejoined', () => {
-    if (stopped) return;
-    cam = null;
-    opening = (async () => {
-      for (let i = 0; i < 5 && !stopped; i++) {
-        try { await open(); st.reopens++; try { source.keyframe(); } catch (e) {} return; } catch (e) { await new Promise((r) => setTimeout(r, 1000)); }
-      }
-    })().finally(() => { opening = null; });
-  });
+  const st = { aus: 0, bytes: 0, sent: 0, asks: 0, dropped: 0, reopens: 0, startedAt: Date.now(), lastAuAt: 0, lastSentAt: 0 };
+  const cam = await meet.video.out.open({ codec: 'h264', blur });
+  const offKf = cam.onKeyframe(() => { st.asks++; try { source.keyframe(); } catch (e) {} });
+  const offReopen = cam.onReopen ? cam.onReopen(() => { st.reopens++; try { source.keyframe(); } catch (e) {} }) : () => {};
+  let stopped = false;
   source.start((au, ms) => {
     st.aus++; st.bytes += au.length; st.lastAuAt = Date.now();
-    if (cam) cam.write(au, ms); else st.dropped++;
+    if (!stopped && cam.write(au, ms) !== false) { st.sent++; st.lastSentAt = st.lastAuAt; } else st.dropped++;
   });
   return {
-    get cam() { return cam; },
-    stats: () => ({ ...st }),
+    cam,
+    stats: () => ({ ...st, live: cam.live !== false }),
     async stop() {
-      stopped = true; offRejoin(); if (offKf) offKf();
+      stopped = true; offReopen(); if (offKf) offKf();
       try { source.stop(); } catch (e) {}
-      if (opening) await opening.catch(() => {});
-      if (cam) await cam.close().catch(() => {});
+      await cam.close().catch(() => {});
     },
   };
 }

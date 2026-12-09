@@ -199,15 +199,19 @@ if (RTSP && own.includes('--rtsp-audio')) {          // the camera's G.711 sound
 }
 
 let rejoins = 0;
-meet.on('rejoined', (d) => { rejoins++; log('rejoined', d || {}); });   // a new release: same room, new core; pipeCamera reopens the camera
+// a new release: same room, new core. The Meeting opens the camera again there once the seat is seated; the encoder runs on.
+meet.on('rejoined', (d) => { rejoins++; log('rejoined', d || {}); });
+meet.on('port.reopened', (d) => { if (d && d.kind === 'camera') log('camera', { on: true, reopened: true }); });
+meet.on('port.lost', (d) => { if (d && d.kind === 'camera') fail('the camera could not be opened again: ' + (d.error || '')); });
 meet.on('left', (d) => { if (!stopping) fail('left the meeting: ' + JSON.stringify(d || {})); });
 
 let hostedAt = Date.now();
+const OFF_AIR_MS = 120000;   // the camera off the air this long (a rejoin that never got it back): exit, the supervisor starts afresh
 setInterval(async () => {
   const st = await meet.state().catch(() => null);
   const f = feed.stats();
   if (st && st.joined && st.me && st.me.admin) hostedAt = Date.now();
-  const health = { t: Date.now(), ok: true, joined: !!(st && st.joined), host: !!(st && st.me && st.me.admin), people: st && st.people ? st.people.length : 0, pictures: f.aus, bytes: f.bytes, keyframeAsks: f.asks, lastPictureMsAgo: f.lastAuAt ? Date.now() - f.lastAuAt : null, rejoins, cameraReopens: f.reopens, rssMb: Math.round(process.memoryUsage().rss / 1048576) };
+  const health = { t: Date.now(), ok: true, joined: !!(st && st.joined), host: !!(st && st.me && st.me.admin), people: st && st.people ? st.people.length : 0, pictures: f.aus, sent: f.sent, live: f.live, bytes: f.bytes, keyframeAsks: f.asks, lastPictureMsAgo: f.lastAuAt ? Date.now() - f.lastAuAt : null, lastSentMsAgo: f.lastSentAt ? Date.now() - f.lastSentAt : null, rejoins, cameraReopens: f.reopens, rssMb: Math.round(process.memoryUsage().rss / 1048576) };
   if (listing) health.listing = listing.url;
   if (source.stats) { health.rtsp = source.stats(); if (health.rtsp.problem) health.problem = health.rtsp.problem; }   // e.g. B-frames, a refused password
   writeJson(path.join(STATE, 'health.json'), health);
@@ -215,6 +219,8 @@ setInterval(async () => {
   // an RTSP camera that reboots is waited for (the source reconnects): 5 min; an encoder pipe: 30 s
   const noPicMs = RTSP ? 300000 : FIRST_PICTURE_MS;
   if (Date.now() - (f.lastAuAt || f.startedAt) > noPicMs) fail('no picture from the camera for ' + noPicMs / 1000 + ' s');
+  // pictures come from the source but none goes out: the camera is not on the air (health must never say ok then)
+  if (f.lastAuAt && Date.now() - (f.lastSentAt || f.startedAt) > OFF_AIR_MS) fail('the camera has been off the air for ' + OFF_AIR_MS / 1000 + ' s');
 }, 5000);
 
 const bye = async () => { stopping = true; await feed.stop().catch(() => {}); await meet.leave().catch(() => {}); process.exit(0); };

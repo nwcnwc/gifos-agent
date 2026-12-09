@@ -64,12 +64,14 @@ def _line_matches(line, to_me=False, trusted=False, from_admin=False, kinds=None
 
 class _AudioIn:
     """The room's sound as this seat hears it: an async iterator of {"pcm": bytes (16-bit mono), "rate", "ts"}, 20 ms a
-    frame. Ends when closed or when the meeting does."""
+    frame. Ends when closed or when the meeting does. A core seat that moves to a new core (an update) opens it again there
+    by itself: the iterator goes on with the new port's frames."""
 
-    def __init__(self, meet, port, info):
+    def __init__(self, meet, port, info, args=None):
         self._m = meet
         self.id = port
         self.info = info
+        self._args = args or {}
         self._q = asyncio.Queue()
 
     def _push(self, item):
@@ -172,13 +174,14 @@ class Meeting:
                 del self._unclaimed[d.get("port")][:-250]
             return
         if port and t == "port.closed":
+            if isinstance(d, dict) and d.get("why") == "left":
+                return  # the seat left with it: on its way to a new core ("rejoined" opens it again) or out ("left" ends all)
             self._ports.pop(port.id, None)
             port._push(None)
             return
-        if t == "rejoined":  # core mode: the seat came back in a new core (an update); its old ports are gone with it
+        if t == "rejoined":  # core mode: the seat is back, seated, in a new core (an update): its ports open again there
             for p in list(self._ports.values()):
-                p._push(None)
-            self._ports.clear()
+                asyncio.ensure_future(self._reopen(p))
         calls =[(fn, d) for fn in self._handlers.get(t, ())] + [(fn, ev) for fn in self._handlers.get("*", ())]
         for fn, arg in calls:
             try:
@@ -196,6 +199,36 @@ class Meeting:
                     fut.set_result(d)
         if t == "left":
             self._finish()
+
+    async def _reopen(self, port):
+        old, error = port.id, ""
+        for i in range(3):
+            if self.closed or self._ports.get(old) is not port:
+                return
+            try:
+                r = await self.call("audio.in.open", port._args)
+            except MeetingError as e:
+                error = str(e)
+                await asyncio.sleep(1 + i)
+                continue
+            if self._ports.pop(old, None) is not port:  # closed while it reopened
+                try:
+                    await self.call("audio.in.close", {"port": r.get("port")})
+                except MeetingError:
+                    pass
+                return
+            port.id, port.info = r.get("port"), r
+            self._ports[port.id] = port
+            for f in self._unclaimed.pop(port.id, []):
+                port._push(f)
+            return
+        if self._ports.pop(old, None) is port:
+            port._push(None)
+            for fn in list(self._handlers.get("port.lost", ())):
+                try:
+                    fn({"kind": "audio.in", "error": error})
+                except Exception:
+                    pass
 
     def _seat_gone(self):
         if self.joined:
@@ -371,8 +404,9 @@ class Meeting:
     async def audio_in(self, who="room", rate=16000):
         """Open the room's sound (who="room") or one person's own voice where this seat holds it. Returns an async
         iterator of 20 ms frames; close() it (or use "async with") when done. Subscribing marks the agent as taking notes."""
-        r = await self.call("audio.in.open", {"who": who, "rate": rate})
-        port = _AudioIn(self, r.get("port"), r)
+        args = {"who": who, "rate": rate}
+        r = await self.call("audio.in.open", args)
+        port = _AudioIn(self, r.get("port"), r, args)
         self._ports[port.id] = port
         for f in self._unclaimed.pop(port.id, []):
             port._push(f)

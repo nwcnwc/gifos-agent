@@ -45,10 +45,17 @@ FAKE = textwrap.dedent(r'''
             out({"event": {"type": "say.done", "data": {"id": "say7", "stopped": False}}})
             out({"id": m["id"], "ok": True, "answer": {"ok": True, "id": "say7", "ms": 1000, "wavOk": ok, "text": a.get("text"), "interrupt": a.get("interrupt")}})
         elif c == "audio.in.open":
-            out({"id": m["id"], "ok": True, "answer": {"ok": True, "port": "audio.in:3", "rate": a.get("rate"), "who": a.get("who")}})
+            opens = sum(1 for x in log if x.get("call") == "audio.in.open")
+            pid = "audio.in:%d" % (opens + 2)
+            out({"id": m["id"], "ok": True, "answer": {"ok": True, "port": pid, "rate": a.get("rate"), "who": a.get("who")}})
             for i in range(3):
-                pcm = struct.pack("<4h", i, i, i, i)
-                out({"event": {"type": "audio.in.frame", "data": {"port": "audio.in:3", "rate": 16000, "ts": i, "pcm": base64.b64encode(pcm).decode()}}})
+                pcm = struct.pack("<4h", i + 10 * (opens - 1), i, i, i)
+                out({"event": {"type": "audio.in.frame", "data": {"port": pid, "rate": 16000, "ts": i, "pcm": base64.b64encode(pcm).decode()}}})
+        elif c == "rejoin":
+            # the seat moves to a new core: its ports close with "left", then it is back, seated
+            out({"id": m["id"], "ok": True, "answer": {"ok": True}})
+            out({"event": {"type": "port.closed", "data": {"port": "audio.in:3", "why": "left"}}})
+            out({"event": {"type": "rejoined", "data": {"reason": "update", "seated": True}}})
         elif c == "audio.in.close":
             out({"id": m["id"], "ok": True, "answer": {"ok": True}})
             out({"event": {"type": "port.closed", "data": {"port": a.get("port"), "why": "closed"}}})
@@ -217,6 +224,28 @@ class MeetingTest(unittest.TestCase):
             self.assertEqual(got, [0, 1, 2])
             await ear.close()
             self.assertEqual(meet._ports, {})
+            await meet.leave()
+        self.run_async(go())
+
+    def test_audio_in_opens_again_after_a_rejoin(self):
+        # a core seat that moves to a new core: the same iterator goes on with the new port's frames
+        async def go():
+            meet = await join("https://example.invalid/meet/x", name="Pyra", owner="Sam", command=CMD)
+            ear = await meet.audio_in(rate=16000)
+            self.assertEqual(ear.id, "audio.in:3")
+            got = []
+            async for f in ear:
+                got.append(struct.unpack("<4h", f["pcm"])[0])
+                if len(got) == 3:
+                    await meet.call("rejoin")
+                if len(got) == 6:
+                    break
+            self.assertEqual(got, [0, 1, 2, 10, 11, 12])
+            self.assertEqual(ear.id, "audio.in:4")
+            self.assertEqual(list(meet._ports), ["audio.in:4"])
+            opens = [x for x in (await meet.call("echo"))["log"] if x.get("call") == "audio.in.open"]
+            self.assertEqual([x["args"] for x in opens], [{"who": "room", "rate": 16000}] * 2)
+            await ear.close()
             await meet.leave()
         self.run_async(go())
 

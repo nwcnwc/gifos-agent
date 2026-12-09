@@ -25,7 +25,8 @@ export class Meeting {
     this.opts = opts;
     this.handlers = new Map();
     this.queues = new Set();
-    this.ports = new Map();
+    this.held = new Set();    // every port this Meeting opened and has not closed (PORTS OUTLIVE THE SEAT)
+    this.ports = new Map();   // the port id each one has on the seat now -> its record
     this.closed = false;
     this.t.onEvent((ev) => this._event(ev));
     const self = this;
@@ -91,11 +92,15 @@ export class Meeting {
   _event(ev) {
     if (!ev || !ev.type) return;
     const port = ev.data && ev.data.port && this.ports.get(ev.data.port);
-    if (port && (ev.type === 'audio.in.frame' || ev.type === 'video.in.frame')) { port.q.push(port.map(ev.data)); return; }
-    if (port && ev.type === 'port.closed') { port.q.end(); this.ports.delete(ev.data.port); return; }
-    // the seat came back in a new core (core mode: an update, a freeze resume): the old seat's ports are gone with it,
-    // and nothing it had on (a camera, a voice) comes back by itself. Open them again on this event if you want them.
-    if (ev.type === 'rejoined') { for (const p of this.ports.values()) p.q.end(); this.ports.clear(); }
+    if (port && (ev.type === 'audio.in.frame' || ev.type === 'video.in.frame')) { if (port.q) port.q.push(port.map(ev.data)); return; }
+    // a port the seat closed. 'left': the seat left with it, as it does on its way to a new core (a rejoin follows, and
+    // the port opens again there) or out of the meeting ('left' follows, and everything ends). Any other reason (the host,
+    // 'replaced') is the port's end.
+    if (port && ev.type === 'port.closed') { if (ev.data.why !== 'left') this._drop(port); return; }
+    // THE SEAT CAME BACK in a new core (core mode: an update, a freeze resume, a relay that turned its old version away):
+    // every port this Meeting opened opens again there, once the seat is seated.
+    if (ev.type === 'rejoining') for (const p of this.held) p.live = false;
+    if (ev.type === 'rejoined') for (const p of this.held) this._reopen(p);
     for (const fn of this.handlers.get(ev.type) || []) { try { fn(ev.data); } catch (e) { /* a handler's fault is its own */ } }
     for (const fn of this.handlers.get('*') || []) { try { fn(ev); } catch (e) {} }
     if (ev.type === 'line') for (const q of this.queues) if (lineMatches(ev.data, q.filter)) q.push(ev.data);
@@ -160,30 +165,97 @@ export class Meeting {
   // resolves once the goodbye has left (a process may exit right after it)
   async leave() { try { await this.call('leave'); } finally { await this._end(); } }
 
+  // PORTS OUTLIVE THE SEAT. A core seat moves into a new core process when it follows the site (an update, a freeze
+  // resume) and its old ports end with the old process. Every port opened through this Meeting (a camera, a voice, ears,
+  // a face) is kept as a record { open, args, port } and opened again with the same arguments on the seat that came back,
+  // once it is seated ('rejoined'): the handle you hold stays the same object, its calls go to the new port, and a call
+  // made while it reopens waits for it. The source behind it (an encoder, your audio) never notices. A port the seat will
+  // not open again (three refusals while seated) ends: an input's iterator finishes and 'port.lost' { kind, error } fires.
+  async _open(kind, openName, args, extra) {
+    const r = await this.call(openName, args);
+    const rec = Object.assign({ kind, openName, args, port: r.port, info: r, gen: 0, ready: Promise.resolve(), reopened: new Set(), closed: false, live: true }, extra || {});
+    this.ports.set(r.port, rec);
+    this.held.add(rec);
+    return rec;
+  }
+
+  _drop(rec) {
+    if (rec.closed) return;
+    rec.closed = true;
+    this.held.delete(rec);
+    if (this.ports.get(rec.port) === rec) this.ports.delete(rec.port);
+    if (rec.q) rec.q.end();
+  }
+
+  _reopen(rec) {
+    if (rec.closed || this.closed) return;
+    const gen = ++rec.gen;
+    if (this.ports.get(rec.port) === rec) this.ports.delete(rec.port);
+    rec.live = false;
+    rec.ready = (async () => {
+      let refusals = 0, wait = 250, error = '';
+      while (!this.closed && !rec.closed && rec.gen === gen) {
+        const st = await this.t.call('state', {}).catch(() => null);
+        if (st && st.ok !== false && st.state && st.state.joined) {
+          const r = await this.t.call(rec.openName, rec.args).catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
+          if (r && r.ok !== false && r.port) {
+            if (rec.closed || rec.gen !== gen || this.closed) { this.t.call(rec.closeName || rec.kind + '.close', { port: r.port }).catch(() => {}); return; }
+            rec.port = r.port; rec.info = r; rec.live = true;
+            this.ports.set(r.port, rec);
+            for (const fn of rec.reopened) { try { fn(r); } catch (e) {} }
+            this._event({ type: 'port.reopened', data: { kind: rec.kind, port: r.port } });
+            return;
+          }
+          error = (r && r.error) || 'The meeting did not open it again.';
+          if (++refusals >= 3) {
+            this._drop(rec);
+            this._event({ type: 'port.lost', data: { kind: rec.kind, error } });
+            return;
+          }
+        }
+        await new Promise((res) => setTimeout(res, wait));
+        wait = Math.min(wait * 2, 2000);
+      }
+    })();
+  }
+
+  // a call on a port: after a rejoin, it waits until the port is open again and goes to the new one
+  async _onPort(rec, name, args) {
+    await rec.ready;
+    if (rec.closed && !/\.close$/.test(name)) throw new Error('That port is closed.');
+    return this.call(name, Object.assign({ port: rec.port }, args));
+  }
+
+  async _close(rec, name, args) {
+    rec.gen++;
+    this._drop(rec);
+    return this.call(name, args || { port: rec.port });
+  }
+
   async _audioOut(o = {}) {
-    const r = await this.call('audio.out.open', { rate: o.rate || 24000 });
+    const rec = await this._open('audio.out', 'audio.out.open', { rate: o.rate || 24000 });
     const self = this;
     return {
-      id: r.port,
+      get id() { return rec.port; },
       // text: the words this audio says (a streaming text-to-speech or speech-to-speech model knows them). The words of one
       // stretch of voice become the agent's own transcript line, as say() writes its text; audio with no words gets no line.
-      write: (pcm, o = {}) => self.call('audio.out.write', { port: r.port, pcm: b64(pcm), text: o.text ? String(o.text) : '' }),
-      clear: () => self.call('audio.out.clear', { port: r.port }),
-      close: () => self.call('audio.out.close', { port: r.port }),
+      write: (pcm, o = {}) => self._onPort(rec, 'audio.out.write', { pcm: b64(pcm), text: o.text ? String(o.text) : '' }),
+      clear: () => self._onPort(rec, 'audio.out.clear', {}),
+      close: () => self._close(rec, 'audio.out.close'),
     };
   }
 
   async _videoOut(o = {}) {
     if (o.codec === 'h264') return this._h264Out(o);
-    const r = await this.call('video.out.open', { width: o.width || 640, height: o.height || 360, fps: o.fps || 15 });
+    const rec = await this._open('video.out', 'video.out.open', { width: o.width || 640, height: o.height || 360, fps: o.fps || 15 });
     const self = this;
     return {
-      id: r.port,
+      get id() { return rec.port; },
       // f: a JPEG Buffer, or {rgba, width, height}
-      write: (f) => self.call('video.out.write', Buffer.isBuffer(f) || f instanceof Uint8Array
-        ? { port: r.port, jpeg: b64(f) }
-        : { port: r.port, rgba: b64(f.rgba), w: f.width, h: f.height }),
-      close: () => self.call('video.out.close', { port: r.port }),
+      write: (f) => self._onPort(rec, 'video.out.write', Buffer.isBuffer(f) || f instanceof Uint8Array
+        ? { jpeg: b64(f) }
+        : { rgba: b64(f.rgba), w: f.width, h: f.height }),
+      close: () => self._close(rec, 'video.out.close'),
     };
   }
 
@@ -191,33 +263,37 @@ export class Meeting {
   // picture) exactly as the encoder made it; it leaves with no re-encode. onKeyframe(fn): a viewer lost the picture,
   // ask the encoder for an IDR if it can (src/h264.js pipeCamera does this for a source). blur: 0 (No blur) by default,
   // so the camera consents to clear video; the room still decides (a hosted room with a password and its host present).
+  // write() returns false for a picture that could not go out (the seat is moving to a new core, or the camera is opening
+  // again there). onReopen(fn): the camera is open again on the seat that came back (ask the encoder for a keyframe).
+  // live: the camera is on the air now.
   async _h264Out(o = {}) {
     if (!this.core || typeof this.t.writeAu !== 'function') throw new Error('An H.264 camera needs core mode: join with { core: true, camera: \'h264\' }.');
-    const r = await this.call('camera.open', { blur: o.blur === undefined ? 0 : o.blur });
+    const rec = await this._open('camera', 'camera.open', { blur: o.blur === undefined ? 0 : o.blur }, { closeName: 'camera.close' });
     const self = this;
     return {
-      id: r.port,
-      blur: r.blur,
-      write: (au, ms) => self.t.writeAu(au, ms),
+      get id() { return rec.port; },
+      get blur() { return rec.info.blur; },
+      get live() { return !!rec.live && !rec.closed; },
+      write: (au, ms) => (rec.live && !rec.closed ? self.t.writeAu(au, ms) : false),
       onKeyframe: (fn) => self.on('camera.keyframe', (d) => fn((d && d.why) || 'pli')),
-      stats: async () => (await self.call('camera.stats')).stats,
-      close: () => self.call('camera.close'),
+      onReopen: (fn) => { rec.reopened.add(fn); return () => rec.reopened.delete(fn); },
+      stats: async () => { await rec.ready; return (await self.call('camera.stats')).stats; },
+      close: () => self._close(rec, 'camera.close', {}),
     };
   }
 
   async _portIn(kind, o = {}, map) {
     const args = { ...o };
     if (kind === 'video.in' && (!args.as || args.as === 'track' || args.as === 'frames')) args.as = 'jpeg';   // out of the page: sampled frames
-    const r = await this.call(kind + '.open', args);
     const q = new Queue();
-    this.ports.set(r.port, { q, map });
+    const rec = await this._open(kind, kind + '.open', args, { q, map });
     const self = this;
     return {
-      id: r.port,
-      info: r,
+      get id() { return rec.port; },
+      get info() { return rec.info; },
       [Symbol.asyncIterator]() { return this; },
       next: () => q.next(),
-      close: () => { self.ports.delete(r.port); q.end(); return self.call(kind + '.close', { port: r.port }); },
+      close: () => self._close(rec, kind + '.close'),
       return() { this.close().catch(() => {}); return Promise.resolve({ value: undefined, done: true }); },
     };
   }
@@ -287,7 +363,8 @@ export class Meeting {
     if (this.closed) return this._closing || Promise.resolve();
     this.closed = true;
     for (const q of this.queues) q.end();
-    for (const p of this.ports.values()) p.q.end();
+    for (const p of this.held) { p.closed = true; if (p.q) p.q.end(); }
+    this.held.clear();
     if (this._play_end) this._play_end('closed');
     this.queues.clear(); this.ports.clear();
     this._closing = Promise.resolve().then(() => this.t.close()).catch(() => {});

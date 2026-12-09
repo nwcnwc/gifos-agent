@@ -75,9 +75,10 @@ module.exports = {
     const handlers = new Set();
     n++;
     opts.session.boots = String((+opts.session.boots || 0) + 1);
+    // seated a moment after the agent API is up, as a real seat after its knock: 'joined' (the transport says 'rejoined' then)
     const agent = {
       version: 1,
-      on(t, f) { handlers.add(f); },
+      on(t, f) { handlers.add(f); if (handlers.size === 1) setTimeout(() => { for (const h of handlers) h({ type: 'joined', data: {} }); }, 30); },
       async call(name, args) {
         if (name === 'state') return { ok: true, state: { joined: true, release: opts.release, boots: opts.session.boots, follow: opts.followReleases } };
         if (name === 'reload-me') { setTimeout(() => opts.onReload({ reason: args.reason, latest: args.latest, url: opts.url }), 20); return { ok: true }; }
@@ -102,7 +103,7 @@ test('core transport: an update reload starts the signed core again, same sessio
   let left = null; meet.on('left', (d) => { left = d; });
   await meet.call('reload-me', { reason: 'update', latest: '0.9.29' });
   const r = await rejoined;
-  assert.deepEqual(r, { reason: 'update', from: '0.9.28.5', to: '0.9.28.5' });
+  assert.deepEqual(r, { reason: 'update', from: '0.9.28.5', to: '0.9.28.5', seated: true });
   assert.notEqual(t.pid, pid0, 'a new core process');
   const st1 = await meet.state();
   assert.equal(st1.boots, '2', 'the session (sessionStorage) came across the reload');
