@@ -13,6 +13,11 @@
   chooses between the core and a browser reads the code: only `core-unavailable` means the core cannot run here.
   New export: `ERROR_CODES`.
 - A `join()` whose seat ended before its wait started no longer raises an unhandled rejection (it crashed a Node process).
+  A room that turns the seat away at the door early is handled on both transports.
+- A camera follows the room's send ladder. When the room asks a core seat's camera to send less (or more), the camera source
+  gets the new frame rate and bitrate (`camera.tune` event; `onTune` on the SDK camera) and, where the source can change
+  its rate (the `h264File` and `h264Process` sources do), it changes it. A source that cannot is left alone.
+- Unchanged: a plain `join()` still drives the meeting page in a browser (Playwright); the core is chosen per call with `{ core: true }`.
 
 ## 0.8.1
 

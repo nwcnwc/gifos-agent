@@ -71,16 +71,33 @@ const isIdr = (au) => {
 // An encoder process writing Annex B to stdout. o: { env, onStderr }
 export function h264Process(cmd, args = [], o = {}) {
   const ev = new EventEmitter();
-  let child = null;
+  let child = null, onAuFn = null, curArgs = args, stopping = false, tunedAt = 0;
+  const spawnIt = () => {
+    const cut = accessUnits();
+    const ch = spawn(cmd, curArgs, { stdio: ['ignore', 'pipe', 'pipe'], env: o.env || process.env });
+    child = ch;
+    ch.stdout.on('data', (d) => { const now = Date.now(); for (const au of cut.push(d)) if (ch === child) onAuFn(au, now); });
+    ch.stderr.on('data', (d) => { if (o.onStderr) o.onStderr(String(d)); });
+    ch.on('exit', (code, sig) => { if (ch === child && !stopping) ev.emit('exit', { code, sig }); });
+    ch.on('error', (e) => { if (ch === child) ev.emit('exit', { error: e.message }); });
+    return ch.pid;
+  };
   return Object.assign(ev, {
-    start(onAu) {
-      const cut = accessUnits();
-      child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], env: o.env || process.env });
-      child.stdout.on('data', (d) => { const now = Date.now(); for (const au of cut.push(d)) onAu(au, now); });
-      child.stderr.on('data', (d) => { if (o.onStderr) o.onStderr(String(d)); });
-      child.on('exit', (code, sig) => ev.emit('exit', { code, sig }));
-      child.on('error', (e) => ev.emit('exit', { error: e.message }));
-      return child.pid;
+    start(onAu) { onAuFn = onAu; return spawnIt(); },
+    // The room's send ladder (the core's adapt): o.tune({ maxBitrate, maxFramerate, scaleDown }) names the encoder's arguments
+    // for that step (null: keep). The encoder runs again with them, at most once per o.tuneGapMs (default 10 s), since a restart
+    // costs the viewers a keyframe wait; a pipe cannot be told a new rate any other way.
+    tune(p) {
+      if (typeof o.tune !== 'function' || !child) return false;
+      const next = o.tune(p);
+      if (!Array.isArray(next) || next.join('\u0000') === curArgs.join('\u0000')) return false;
+      const now = Date.now();
+      if (now - tunedAt < (o.tuneGapMs || 10000)) return false;
+      tunedAt = now; curArgs = next;
+      const old = child; stopping = true;
+      if (old.exitCode === null) old.kill('SIGTERM');
+      stopping = false; spawnIt();
+      return true;
     },
     keyframe() { return false; },   // a pipe cannot ask the encoder: its keyframe interval is the bound
     stop() { if (child && child.exitCode === null) child.kill('SIGTERM'); },
@@ -91,23 +108,30 @@ export function h264Process(cmd, args = [], o = {}) {
 // A raw .h264 file played at fps (looped by default). keyframe() jumps to the next IDR at once.
 export function h264File(file, o = {}) {
   const ev = new EventEmitter();
-  const fps = Math.max(1, Math.min(60, +o.fps || 15));
+  const fps0 = Math.max(1, Math.min(60, +o.fps || 15));
+  let fps = fps0, onAuFn = null;
   const cut = accessUnits();
   const aus = cut.push(fs.readFileSync(file)).concat(cut.flush());
   if (!aus.some(isIdr)) throw new Error('h264File: ' + file + ' holds no IDR picture');
   const idr = aus.map(isIdr);
   let i = 0, timer = null, jump = false;
+  const run = () => {
+    timer = setInterval(() => {
+      if (jump) { jump = false; let k = (i + 1) % aus.length; while (!idr[k]) k = (k + 1) % aus.length; i = k; }
+      if (i >= aus.length) { if (o.loop === false) { clearInterval(timer); ev.emit('exit', { code: 0 }); return; } i = 0; }
+      onAuFn(aus[i], Date.now());
+      i++;
+    }, 1000 / fps);
+  };
   return Object.assign(ev, {
     frames: aus.length,
-    start(onAu) {
-      i = idr.indexOf(true);
-      timer = setInterval(() => {
-        if (jump) { jump = false; let k = (i + 1) % aus.length; while (!idr[k]) k = (k + 1) % aus.length; i = k; }
-        if (i >= aus.length) { if (o.loop === false) { clearInterval(timer); ev.emit('exit', { code: 0 }); return; } i = 0; }
-        onAu(aus[i], Date.now());
-        i++;
-      }, 1000 / fps);
-      return 0;
+    start(onAu) { i = idr.indexOf(true); onAuFn = onAu; run(); return 0; },
+    // The room's send ladder (the core's adapt): a file has no bit rate to change, it plays at the step's frame rate (never above its own).
+    tune(p) {
+      const f = Math.max(1, Math.min(fps0, +(p && p.maxFramerate) || fps0));
+      if (f === fps) return false;
+      fps = f; if (timer) { clearInterval(timer); run(); }
+      return true;
     },
     keyframe() { jump = true; return true; },
     stop() { if (timer) clearInterval(timer); timer = null; },
@@ -126,6 +150,8 @@ export async function pipeCamera(meet, source, o = {}) {
   const st = { aus: 0, bytes: 0, sent: 0, asks: 0, dropped: 0, reopens: 0, startedAt: Date.now(), lastAuAt: 0, lastSentAt: 0 };
   const cam = await meet.video.out.open({ codec: 'h264', blur });
   const offKf = cam.onKeyframe(() => { st.asks++; try { source.keyframe(); } catch (e) {} });
+  // The core's send ladder (room size, power, blur) names a rate for this camera: a source that can follow it does.
+  const offTune = cam.onTune ? cam.onTune((p) => { try { if (typeof source.tune === 'function') source.tune(p); } catch (e) {} }) : () => {};
   const offReopen = cam.onReopen ? cam.onReopen(() => { st.reopens++; try { source.keyframe(); } catch (e) {} }) : () => {};
   let stopped = false;
   source.start((au, ms) => {
@@ -136,7 +162,7 @@ export async function pipeCamera(meet, source, o = {}) {
     cam,
     stats: () => ({ ...st, live: cam.live !== false }),
     async stop() {
-      stopped = true; offReopen(); if (offKf) offKf();
+      stopped = true; offReopen(); offTune(); if (offKf) offKf();
       try { source.stop(); } catch (e) {}
       await cam.close().catch(() => {});
     },
