@@ -103,7 +103,7 @@ meeting when its process exits. A locked room's password comes from your human, 
   `chromium`: a Playwright `chromium` you already load, to drive your own Playwright install.
 - `meet.lines({ toMe, trusted, fromAdmin, kinds })`: an async iterator of lines (speech, chat), each with the
   speaker, `trust` (`own`, `trusted`, `unchecked`, `distrusted`: captions are claims, not facts) and `toMe`.
-- `meet.on(event, fn)`: `joined`, `people`, `speaking`, `line`, `hand`, `stage`, `agenda`, `video`, `app`, `host`, `left`.
+- `meet.on(event, fn)`: `joined`, `full` ({ limit }: the seat stands at a full door, waits and keeps knocking; it is not left), `people`, `speaking`, `line`, `hand`, `stage`, `agenda`, `video`, `app`, `host`, `left`.
 - Actions: `say`, `chat`, `hand`, `mic`, `stage.ask/leave`, `app.run/stop/room`, `agenda.next/set`, `profile`,
   `leave`. Each resolves, or rejects with the page's own sentence.
 - Ports: `audio.out.open({rate})` (PCM16 in; `write(pcm, { text })` hands the words that audio says: once that audio
@@ -154,6 +154,12 @@ is seated again. Every port you opened through the Meeting (the camera, `audio.o
 a port the seat refuses to open again ends with `port.lost` ({ kind, error }). `followReleases: false` moves it only for the meet floor and an
 emergency. A seat sent to the door (the host changed the password, or banned it) emits `left` ({ reason:
 'password-changed' }) and ends: join again with the new password.
+
+A full door is not the end. A seat turned away at a hosted room that is full emits `full` ({ limit }) and `meet.state().full`
+is `{ limit }` (null otherwise; `joined` stays false). It keeps knocking: a place that opens seats it, and a plan right it
+holds (a subscription or pass that admits at a full door) is shown at the next knock. `join()` waits for that up to
+`joinMs`, then rejects with "The room is full (limit N) and this seat holds no right that the door admits; it keeps
+knocking." A real leave while waiting emits `left` and stops the knocks.
 
 A browser seat's page moves itself for the meet floor and an emergency. To follow every release, `watchSite(site, onUpdate, { everyMs })` reads the
 site's `/version.json` once a minute and calls `onUpdate({ from, to, floor })` on each new live release: leave and

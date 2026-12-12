@@ -5,7 +5,7 @@ export const PROTOCOL = 1;
 
 // Events, page -> agent.
 export const EVENTS = [
-  'joined', 'progress', 'password', 'people', 'speaking', 'line', 'stage', 'agenda',
+  'joined', 'progress', 'password', 'full', 'people', 'speaking', 'line', 'stage', 'agenda',
   'hand', 'video', 'app', 'host', 'left', 'mode',
   // core mode: the seat came back in a new core process (an update, a freeze resume): { reason, from, to }
   'rejoined',

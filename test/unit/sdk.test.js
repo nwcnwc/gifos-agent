@@ -231,3 +231,49 @@ test('meet.tv: lists through the core action; a release without it gives the int
   const other = new Meeting(fakeTransport({ 'tv.unlist': { ok: false, error: 'Only the room\'s host can list it.' } }));
   await assert.rejects(other.tv.unlist(), /^Error: Only the room's host/);
 });
+
+// ---- seated(): a full door is a wait, not an end ----
+import { seated } from '../../src/index.js';
+
+test('seated(): full, then joined, resolves', async () => {
+  const t = fakeTransport(); const meet = new Meeting(t);
+  const p = seated(meet, 5000);
+  t.emit('full', { limit: 5 });
+  await tick();
+  t.emit('joined', { me: { id: 'a' } });
+  assert.deepEqual((await p).me, { id: 'a' });
+});
+
+test('seated(): full, then the time-out, says the room is full', async () => {
+  const t = fakeTransport(); const meet = new Meeting(t);
+  const p = seated(meet, 30);
+  t.emit('full', { limit: 5 });
+  await assert.rejects(p, /The room is full \(limit 5\) and this seat holds no right that the door admits; it keeps knocking\./);
+});
+
+test('seated(): a full door seen only in the state at the time-out still counts', async () => {
+  const t = fakeTransport({ state: { ok: true, state: { full: { limit: 7 } } } }); const meet = new Meeting(t);
+  await assert.rejects(seated(meet, 30), /limit 7/);
+  const t2 = fakeTransport({ state: { ok: true, state: { full: null } } });
+  await assert.rejects(seated(new Meeting(t2), 30), /did not seat this agent in/);
+});
+
+test('seated(): an early left rejection is handled when the caller attaches its catch at creation', async () => {
+  const t = fakeTransport(); const meet = new Meeting(t);
+  let unhandled = 0; const h = () => { unhandled++; };
+  process.on('unhandledRejection', h);
+  const sit = seated(meet, 5000); sit.catch(() => {});
+  t.emit('left', { reason: 'manual' });
+  await new Promise((r) => setTimeout(r, 20));
+  process.off('unhandledRejection', h);
+  assert.equal(unhandled, 0);
+  await assert.rejects(sit, /left the meeting \(manual\)/);
+});
+
+test('seated(): full does not reject', async () => {
+  const t = fakeTransport(); const meet = new Meeting(t);
+  let settled = false; const p = seated(meet, 5000).then(() => { settled = true; }, () => { settled = true; });
+  t.emit('full', { limit: 5 }); await new Promise((r) => setTimeout(r, 20));
+  assert.equal(settled, false);
+  t.emit('joined', {}); await p;
+});

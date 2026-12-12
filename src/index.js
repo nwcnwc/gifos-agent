@@ -43,15 +43,23 @@ export function roomOf(link) {
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'agent';
 
 // Wait for the page to say the seat is joined, or that the room asks for a password (the agent asks its
-// human for it, never guesses).
-function seated(meet, ms) {
+// human for it, never guesses). A full door is not an end: the seat waits there and keeps knocking (a place
+// opens, or a right it holds is shown at the next knock), so 'full' is remembered, and only the time-out says
+// the room was full. Exported for the unit tests.
+export function seated(meet, ms) {
   return new Promise((resolve, reject) => {
     const offs = [];
+    let full = null;
     const done = (fn, v) => { offs.forEach((f) => f()); clearTimeout(t); fn(v); };
     offs.push(meet.on('joined', (d) => done(resolve, d)));
+    offs.push(meet.on('full', (d) => { full = d || {}; }));
     offs.push(meet.on('password', () => done(reject, new Error('The room asks for a password. Ask your human for it and pass { password }.'))));
     offs.push(meet.on('left', (d) => done(reject, new Error('The page left the meeting (' + ((d && d.reason) || 'unknown') + ').'))));
-    const t = ms ? setTimeout(() => done(reject, new Error('The meeting did not seat this agent in ' + Math.round(ms / 1000) + ' s.')), ms) : null;
+    const late = (f) => done(reject, new Error(f
+      ? 'The room is full' + (f.limit ? ' (limit ' + f.limit + ')' : '') + ' and this seat holds no right that the door admits; it keeps knocking.'
+      : 'The meeting did not seat this agent in ' + Math.round(ms / 1000) + ' s.'));
+    // the state is read once more at the time-out, so a 'full' that came before this listener still counts
+    const t = ms ? setTimeout(() => { if (full) late(full); else Promise.resolve().then(() => meet.state()).then((st) => late(st && st.full), () => late(null)); }, ms) : null;
   });
 }
 
@@ -106,6 +114,7 @@ export async function join(url, opts = {}) {
   meet.page = page;
   meet.link = url;
   const sit = seated(meet, opts.joinMs === undefined ? 120000 : opts.joinMs);
+  sit.catch(() => {});   // a rejection that comes before the await below is not an unhandled one; the await still throws it
   try {
     await page.goto(agentUrl(url), { waitUntil: 'domcontentloaded' });
     await transport.ready(opts.readyMs === undefined ? 60000 : opts.readyMs);
@@ -145,6 +154,7 @@ async function joinCore(url, name, profile, opts) {
   meet.core = true;
   meet.link = url;
   const sit = seated(meet, opts.joinMs === undefined ? 120000 : opts.joinMs);
+  sit.catch(() => {});   // a rejection that comes before the await below is not an unhandled one; the await still throws it
   try {
     await transport.ready(opts.readyMs === undefined ? 60000 : opts.readyMs);
     if (opts.credentials) meet.rightsAtJoin = await meet.useCredentials(opts.credentials);

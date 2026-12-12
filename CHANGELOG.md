@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.2
+
+- A full door is not the end of a core seat. A seat turned away at a full hosted room now reports `full` ({ limit }) and
+  `state().full`, with `joined` false and `left` empty, and keeps knocking (a place opens, or a plan right it holds is
+  shown at the next knock). Before, the page reported `left: 'manual'`, `join()` rejected and closed the seat, and a seat
+  holding a subscription or pass that admits at a full door never got to use it. `join()` now rejects at `joinMs` with
+  "The room is full (limit N) ..." when the door never opened. New event: `full`.
+- A `join()` whose seat ended before its wait started no longer raises an unhandled rejection (it crashed a Node process).
+
 ## 0.8.1
 
 - A camera stays on the air through a GifOS release. When a core seat moves to a new release it now says `rejoined`
