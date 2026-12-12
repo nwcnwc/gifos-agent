@@ -94,6 +94,8 @@ async function camOpen(args) {
   if (!r || r.ok === false) { src.close(); return r || { ok: false, error: 'The camera could not start.' }; }
   cam = { src, port: r.port };
   src.onKeyframe((why) => send({ t: 'ev', type: 'camera.keyframe', data: { why: String(why || 'pli') } }));
+  // The send ladder's step for this camera (the core's adapt): { maxBitrate, maxFramerate, scaleDown }; a source that can change its rate does.
+  if (typeof src.onTune === 'function') src.onTune((p) => send({ t: 'ev', type: 'camera.tune', data: { maxBitrate: +p.maxBitrate || 0, maxFramerate: +p.maxFramerate || 0, scaleDown: +p.scaleDown || 1 } }));
   return { ok: true, port: r.port, blur: r.blur };
 }
 function camClose() {

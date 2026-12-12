@@ -276,6 +276,8 @@ export class Meeting {
       get live() { return !!rec.live && !rec.closed; },
       write: (au, ms) => (rec.live && !rec.closed ? self.t.writeAu(au, ms) : false),
       onKeyframe: (fn) => self.on('camera.keyframe', (d) => fn((d && d.why) || 'pli')),
+      // onTune(fn): fn({ maxBitrate, maxFramerate, scaleDown }) when the room's send ladder moves this camera's step (bits per second, frames per second, 1 = full size).
+      onTune: (fn) => self.on('camera.tune', (d) => fn(d || {})),
       onReopen: (fn) => { rec.reopened.add(fn); return () => rec.reopened.delete(fn); },
       stats: async () => { await rec.ready; return (await self.call('camera.stats')).stats; },
       close: () => self._close(rec, 'camera.close', {}),
