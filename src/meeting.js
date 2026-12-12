@@ -5,6 +5,7 @@
 // Errors come back as the page's own sentence (Error.message), ready to show a person.
 import { lineMatches } from './protocol.js';
 import { toWav } from './audio.js';
+import { coded } from './errors.js';
 
 class Queue {
   constructor() { this.items = []; this.waiters = []; this.done = false; }
@@ -77,9 +78,9 @@ export class Meeting {
   }
 
   async call(name, args) {
-    if (this.closed) throw new Error('This meeting is closed.');
+    if (this.closed) throw coded('closed', 'This meeting is closed.');
     const r = await this.t.call(name, args || {});
-    if (!r || r.ok === false) throw new Error((r && r.error) || 'The meeting page did not answer.');
+    if (!r || r.ok === false) throw coded('page-error', (r && r.error) || 'The meeting page did not answer.');
     return r;
   }
 

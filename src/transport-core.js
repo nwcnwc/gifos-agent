@@ -22,6 +22,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { openSignedCore, buildBefore } from './core-trust.js';
 import { siteVersion } from './site.js';
+import { coded } from './errors.js';
 
 const require = createRequire(import.meta.url);
 const CHILD = fileURLToPath(new URL('./core-child.cjs', import.meta.url));
@@ -29,17 +30,17 @@ const WORKER = fileURLToPath(new URL('./core-worker.cjs', import.meta.url));
 
 // The folder the child may read: the node_modules root werift resolves from (its dependencies sit beside it).
 function werift() {
-  let main; try { main = fs.realpathSync(require.resolve('werift')); } catch (e) { throw new Error('Core mode needs the werift package (npm install werift).'); }
+  let main; try { main = fs.realpathSync(require.resolve('werift')); } catch (e) { throw coded('core-unavailable', 'Core mode needs the werift package (npm install werift).'); }
   let d = path.dirname(main);
   while (path.basename(d) !== 'node_modules' && path.dirname(d) !== d) d = path.dirname(d);
-  if (path.basename(d) !== 'node_modules') throw new Error('Core mode needs the werift package in a node_modules folder.');
+  if (path.basename(d) !== 'node_modules') throw coded('core-unavailable', 'Core mode needs the werift package in a node_modules folder.');
   return { main, root: d };
 }
 
 // The Opus codec the child's media plane encodes and decodes with (WebAssembly): its file and its own package folder
 // (opusscript has no dependencies, so the child may read that folder and nothing beside it).
 function opus() {
-  let pkg; try { pkg = fs.realpathSync(require.resolve('opusscript/package.json')); } catch (e) { throw new Error('Core mode needs the opusscript package (npm install opusscript).'); }
+  let pkg; try { pkg = fs.realpathSync(require.resolve('opusscript/package.json')); } catch (e) { throw coded('core-unavailable', 'Core mode needs the opusscript package (npm install opusscript).'); }
   const root = path.dirname(pkg);
   const native = path.join(root, 'build', 'opusscript_native_wasm.js');   // its own wasm module (the host drives it directly)
   return { main: fs.realpathSync(require.resolve('opusscript')), root, native: fs.existsSync(native) ? native : null };
@@ -113,7 +114,7 @@ function profileStore(dir) {
 const RESTARTS = new Set(['update', 'resume', 'too-old']);
 const RESTART_MAX = 5, RESTART_WINDOW_MS = 10 * 60 * 1000;   // more restarts than this in the window: the seat stops (a loop)
 export async function coreTransport(url, cfg = {}) {
-  if (+process.versions.node.split('.')[0] < 22) throw new Error('Joining with { core: true } needs Node 22 or later (this is Node ' + process.versions.node + ').');
+  if (+process.versions.node.split('.')[0] < 22) throw coded('core-unavailable', 'Joining with { core: true } needs Node 22 or later (this is Node ' + process.versions.node + ').');
   const origin = new URL(url).origin;
   const store = profileStore(cfg.profile);
   // what the Playwright transport's start script sets in the page's storage
@@ -194,7 +195,7 @@ export async function coreTransport(url, cfg = {}) {
     const plane = siteHasMediaPlane(filesJson);
     // Every seat carries media: refuse an older core with no Node media plane (host/plane/video) before forking.
     // Tests that pass noWebrtc skip this (their fake sites have no media duties).
-    if (!cfg.noWebrtc && !plane) throw new Error(NO_MEDIA_PLANE);
+    if (!cfg.noWebrtc && !plane) throw coded('core-unavailable', NO_MEDIA_PLANE);
     const vp = op && plane ? vp8() : null;
     const child = fork(CHILD, [], {
       // a thread only for the VP8 encoder, and only through the child's boxed Worker (core-child.cjs THREADS)
@@ -322,7 +323,7 @@ export async function coreTransport(url, cfg = {}) {
       const lim = ms || 60000;
       await waitReady(lim);
       if (readyAt) return;
-      throw new Error(failed || 'The meeting core did not start its agent API in ' + Math.round(lim / 1000) + ' s.');
+      throw coded('core-unavailable', failed || 'The meeting core did not start its agent API in ' + Math.round(lim / 1000) + ' s.');
     },
     // the H.264 camera's access units: fire and forget (one per picture), no answer
     writeAu(au, ms) {

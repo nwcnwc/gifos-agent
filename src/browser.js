@@ -1,6 +1,7 @@
 // The browser the SDK drives: the one already on this computer (GIFOS_CHROME, then Google Chrome, then Microsoft
 // Edge, then a Chromium Playwright installed earlier). It never downloads one.
 import fs from 'node:fs';
+import { coded } from './errors.js';
 
 export const NO_BROWSER = 'No Chrome or Edge on this computer. Install Google Chrome, or run "npx playwright install chromium" once, '
   + 'or set GIFOS_CHROME to a Chrome or Chromium binary. The agent SDK never downloads a browser by itself.';
@@ -58,9 +59,9 @@ export async function launch(chromium, profileDir, opts = {}) {
     if (c.channel) o.channel = c.channel;
     if (c.executablePath) o.executablePath = c.executablePath;
     try { return { context: await chromium.launchPersistentContext(profileDir, o), used: c.name }; }
-    catch (e) { last = e; if (c.name === 'GIFOS_CHROME') throw new Error('GIFOS_CHROME did not start (' + String(e.message || e).split('\n')[0] + ').'); }
+    catch (e) { last = e; if (c.name === 'GIFOS_CHROME') throw coded('browser-unavailable', 'GIFOS_CHROME did not start (' + String(e.message || e).split('\n')[0] + ').'); }
   }
-  const e = new Error(NO_BROWSER);
+  const e = coded('browser-unavailable', NO_BROWSER);
   e.cause = last;
   throw e;
 }

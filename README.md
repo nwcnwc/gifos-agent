@@ -161,6 +161,26 @@ holds (a subscription or pass that admits at a full door) is shown at the next k
 `joinMs`, then rejects with "The room is full (limit N) and this seat holds no right that the door admits; it keeps
 knocking." A real leave while waiting emits `left` and stops the knocks.
 
+### Error codes
+
+`join()` and the core transport reject with an `Error` whose `code` is one of these strings (the message is the human
+sentence and may be reworded; read the code). A host that can run either path (the core or a browser) uses the browser
+only for `core-unavailable`; every other code means the same on both.
+
+| code | meaning |
+| --- | --- |
+| `password` | the room asks for a password: ask your human, pass `{ password }` |
+| `full` | the room stayed full to `joinMs` and this seat holds no right the door admits (`e.limit`); the seat kept knocking |
+| `left` | the page sent the seat out (`e.reason`: `password-changed`, `manual`, ...) |
+| `timeout` | the meeting did not seat the seat in `joinMs` |
+| `core-unavailable` | this host or this site cannot run the core: no signed core at the site, a signature GifOS does not own or a changed file, a core older than this SDK, no Node media plane, Node older than 22, `werift` or `opusscript` missing, or the core never started |
+| `site-unreachable` | the site could not be read (network); the same on a browser |
+| `browser-unavailable` | browser mode: no Chrome or Edge to drive, or `GIFOS_CHROME` did not start |
+| `page-not-ready` | browser mode: the page never offered its agent API |
+| `invalid-option` | a join option or the agent name is not valid |
+| `lock-failed` | `roomPassword` could not be set by the host seat |
+| `closed`, `page-error` | on any `meet.call`-based method: the meeting is closed, or the page refused the action |
+
 A browser seat's page moves itself for the meet floor and an emergency. To follow every release, `watchSite(site, onUpdate, { everyMs })` reads the
 site's `/version.json` once a minute and calls `onUpdate({ from, to, floor })` on each new live release: leave and
 join again so the page loads the new one. If you run two agents in one room, move them one at a time.

@@ -4,6 +4,7 @@
 // signature covers SIGNED_PREFIX + "build <build>\n" + one "<sha256>  <path>\n" line per file, sorted by path. The key
 // is pinned here, never taken from the site (a hostile site would serve its own key).
 import crypto from 'node:crypto';
+import { coded } from './errors.js';
 
 // The gifos.app domain signing key (public half; the same key signs the store's apps: https://gifos.app/gifos.key).
 export const GIFOS_CORE_KEYS = Object.freeze(['0Kv26DhQ3tTeGGjTjIAViSWlAgkXYM8xPxZu+AObDKY=']);
@@ -73,30 +74,30 @@ export async function openSignedCore(origin, opts = {}) {
       catch (e) { last = e; await new Promise((res) => setTimeout(res, 250 * (i + 1))); continue; }
       if (!r.ok) return { status: r.status };
       const bytes = Buffer.from(await r.arrayBuffer());   // hash the bytes as served, then decode
-      if (bytes.length > MAX_FILE) throw new Error('This site\'s GifOS core has a file larger than any core file (' + rel + '), so it will not run.');
+      if (bytes.length > MAX_FILE) throw coded('core-unavailable', 'This site\'s GifOS core has a file larger than any core file (' + rel + '), so it will not run.');
       return { bytes, text: new TextDecoder().decode(bytes) };
     }
-    throw new Error('Could not load the GifOS core from ' + base + ' (' + String((last && last.message) || last) + ').');
+    throw coded('site-unreachable', 'Could not load the GifOS core from ' + base + ' (' + String((last && last.message) || last) + ').');
   };
   const s = await get(SIG_PATH);
   if (s.status === 404 && !opts.sigOnly) {
     const n = await get('js/core/node.js');
-    if (n.status) throw new Error('This site has no GifOS core for agents (' + new URL('js/core/node.js', base).href + ' answered ' + n.status + '). Join without { core: true }.');
-    throw new Error(NOT_SIGNED);
+    if (n.status) throw coded('core-unavailable', 'This site has no GifOS core for agents (' + new URL('js/core/node.js', base).href + ' answered ' + n.status + '). Join without { core: true }.');
+    throw coded('core-unavailable', NOT_SIGNED);
   }
-  if (s.status) throw new Error('This site has no GifOS core for agents (' + new URL(SIG_PATH, base).href + ' answered ' + s.status + '). Join without { core: true }.');
-  if (s.bytes.length > MAX_LIST) throw new Error(NOT_SIGNED);
-  let doc; try { doc = JSON.parse(s.text); } catch (e) { throw new Error(NOT_SIGNED); }
+  if (s.status) throw coded('core-unavailable', 'This site has no GifOS core for agents (' + new URL(SIG_PATH, base).href + ' answered ' + s.status + '). Join without { core: true }.');
+  if (s.bytes.length > MAX_LIST) throw coded('core-unavailable', NOT_SIGNED);
+  let doc; try { doc = JSON.parse(s.text); } catch (e) { throw coded('core-unavailable', NOT_SIGNED); }
   const list = verifyList(doc, keys);
-  if (!list) throw new Error(NOT_SIGNED);
-  if (buildBefore(list.build, MIN_CORE_BUILD)) throw new Error('This site serves an old GifOS core (' + list.build + '); this agent runs ' + MIN_CORE_BUILD + ' or later. Join without { core: true }, or use a newer meeting site.');
-  if (!list.files['js/core/node.js']) throw new Error(NOT_SIGNED);
+  if (!list) throw coded('core-unavailable', NOT_SIGNED);
+  if (buildBefore(list.build, MIN_CORE_BUILD)) throw coded('core-unavailable', 'This site serves an old GifOS core (' + list.build + '); this agent runs ' + MIN_CORE_BUILD + ' or later. Join without { core: true }, or use a newer meeting site.');
+  if (!list.files['js/core/node.js']) throw coded('core-unavailable', NOT_SIGNED);
   const read = async (rel) => {
-    if (!Object.prototype.hasOwnProperty.call(list.files, rel)) throw new Error(NOT_SIGNED);
+    if (!Object.prototype.hasOwnProperty.call(list.files, rel)) throw coded('core-unavailable', NOT_SIGNED);
     const r = await get(rel);
-    if (r.status) throw new Error('This site\'s GifOS core is missing a signed file (' + rel + ' answered ' + r.status + '), so it will not run.');
+    if (r.status) throw coded('core-unavailable', 'This site\'s GifOS core is missing a signed file (' + rel + ' answered ' + r.status + '), so it will not run.');
     const h = crypto.createHash('sha256').update(r.bytes).digest('hex');
-    if (h !== list.files[rel]) throw new Error('This site\'s GifOS core was changed after GifOS signed it (' + rel + '), so it will not run on this computer.');
+    if (h !== list.files[rel]) throw coded('core-unavailable', 'This site\'s GifOS core was changed after GifOS signed it (' + rel + '), so it will not run on this computer.');
     return r.text;
   };
   return { build: list.build, origin: base, paths: Object.keys(list.files), read };

@@ -10,12 +10,14 @@ import { playwrightTransport } from './transport-playwright.js';
 import { coreTransport } from './transport-core.js';
 import { GIFOS_CORE_KEYS, MIN_CORE_BUILD, signedBytes, fetchSignedCore } from './core-trust.js';
 import { kokoroTts } from './tts.js';
+import { coded, CODES } from './errors.js';
 import { toWav, toPcm16 } from './audio.js';
 import { siteVersion, watchSite, compareVersions } from './site.js';
 import { hostKey, hostLink } from './host.js';
 import { accessUnits, h264File, h264Process, pipeCamera } from './h264.js';
 import { rtspCamera } from './rtsp.js';
 
+export { CODES as ERROR_CODES };
 export { Meeting, agentName, lineMatches, PROTOCOL, EVENTS, ACTIONS, toWav, toPcm16, playwrightTransport, coreTransport, GIFOS_CORE_KEYS, MIN_CORE_BUILD, signedBytes, fetchSignedCore, siteVersion, watchSite, compareVersions, hostKey, hostLink, accessUnits, h264File, h264Process, pipeCamera, rtspCamera };
 
 // The page address in agent mode. A hash that already carries meeting fields (#room=room) gets agent=1 too.
@@ -53,11 +55,11 @@ export function seated(meet, ms) {
     const done = (fn, v) => { offs.forEach((f) => f()); clearTimeout(t); fn(v); };
     offs.push(meet.on('joined', (d) => done(resolve, d)));
     offs.push(meet.on('full', (d) => { full = d || {}; }));
-    offs.push(meet.on('password', () => done(reject, new Error('The room asks for a password. Ask your human for it and pass { password }.'))));
-    offs.push(meet.on('left', (d) => done(reject, new Error('The page left the meeting (' + ((d && d.reason) || 'unknown') + ').'))));
-    const late = (f) => done(reject, new Error(f
-      ? 'The room is full' + (f.limit ? ' (limit ' + f.limit + ')' : '') + ' and this seat holds no right that the door admits; it keeps knocking.'
-      : 'The meeting did not seat this agent in ' + Math.round(ms / 1000) + ' s.'));
+    offs.push(meet.on('password', () => done(reject, coded('password', 'The room asks for a password. Ask your human for it and pass { password }.'))));
+    offs.push(meet.on('left', (d) => done(reject, coded('left', 'The page left the meeting (' + ((d && d.reason) || 'unknown') + ').', { reason: (d && d.reason) || 'unknown' }))));
+    const late = (f) => done(reject, f
+      ? coded('full', 'The room is full' + (f.limit ? ' (limit ' + f.limit + ')' : '') + ' and this seat holds no right that the door admits; it keeps knocking.', { limit: f.limit || 0 })
+      : coded('timeout', 'The meeting did not seat this agent in ' + Math.round(ms / 1000) + ' s.'));
     // the state is read once more at the time-out, so a 'full' that came before this listener still counts
     const t = ms ? setTimeout(() => { if (full) late(full); else Promise.resolve().then(() => meet.state()).then((st) => late(st && st.full), () => late(null)); }, ms) : null;
   });
@@ -89,18 +91,18 @@ export function seated(meet, ms) {
 export async function join(url, opts = {}) {
   const name = agentName(opts.name, opts.owner);
   let store = {};
-  if (opts.camera && opts.camera !== 'h264') throw new Error("camera is 'h264' (an H.264 encoder's output), the only encoded camera a core seat takes.");
-  if (opts.camera && !opts.core) throw new Error("camera: 'h264' needs core mode (join with { core: true }); in a browser the page makes its own camera.");
-  if (opts.roomPassword && !opts.hostPassword) throw new Error('roomPassword needs hostPassword: the room\'s host sets its door password.');
+  if (opts.camera && opts.camera !== 'h264') throw coded('invalid-option', "camera is 'h264' (an H.264 encoder's output), the only encoded camera a core seat takes.");
+  if (opts.camera && !opts.core) throw coded('invalid-option', "camera: 'h264' needs core mode (join with { core: true }); in a browser the page makes its own camera.");
+  if (opts.roomPassword && !opts.hostPassword) throw coded('invalid-option', 'roomPassword needs hostPassword: the room\'s host sets its door password.');
   if (opts.hostPassword) {
     const h = hostLink(url, opts.hostPassword);
     url = h.link;
     store['gifos_vadm_' + h.room + '.' + h.verifier] = h.key;
     if (opts.listed) {
-      if (!/^https:\/\/\S+$/.test(String(opts.listed))) throw new Error('listed is the room\'s gifos.tv listing address (https://...).');
+      if (!/^https:\/\/\S+$/.test(String(opts.listed))) throw coded('invalid-option', 'listed is the room\'s gifos.tv listing address (https://...).');
       store['gifos_tv:' + h.room + '.' + h.verifier] = JSON.stringify({ url: String(opts.listed), at: Date.now() });
     }
-  } else if (opts.listed) throw new Error('listed needs hostPassword: only the room\'s host keeps its listing live.');
+  } else if (opts.listed) throw coded('invalid-option', 'listed needs hostPassword: only the room\'s host keeps its listing live.');
   // The agent's own profile keeps its person key, so it is the same person across joins.
   const profile = opts.profile || path.join(os.homedir(), '.gifos-agent', slug(name) + '-' + crypto.createHash('sha256').update(name).digest('hex').slice(0, 6));
   if (opts.core) return joinCore(url, name, profile, Object.assign({}, opts, { store }));
@@ -142,7 +144,7 @@ async function lockRoom(meet, pw, ms = 30000) {
     const st = await meet.state().catch(() => null);
     if (st && st.room && st.room.locked) return;
     try { await meet.call('room', { op: 'guard.password', args: { value: String(pw) } }); return; } catch (e) { last = e; }
-    if (Date.now() > end) throw new Error('The room password could not be set: ' + ((last && last.message) || 'no answer'));
+    if (Date.now() > end) throw coded('lock-failed', 'The room password could not be set: ' + ((last && last.message) || 'no answer'));
     await new Promise((r) => setTimeout(r, 1000));
   }
 }

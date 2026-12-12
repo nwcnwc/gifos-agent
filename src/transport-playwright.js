@@ -1,6 +1,7 @@
 // The Playwright (CDP) transport: it only carries the page's gifosAgent contract.
 //   events: an init script subscribes to every gifosAgent event and hands it to a binding
 //   actions: page.evaluate(gifosAgent.call(name, args))
+import { coded } from './errors.js';
 
 // Runs in the page before its own scripts, in every frame (it acts in the top frame only).
 function pageStart(cfg) {
@@ -88,7 +89,8 @@ export async function playwrightTransport(page, cfg = {}) {
     // A page that is already open (connect): hook its events now, as the start script does on a load.
     async hookNow() { await page.evaluate(pageStart, { name: '', relay: '', room: '', password: '' }); },
     async ready(ms) {
-      await page.waitForFunction(() => !!(window.gifosAgent && window.gifosAgent.version >= 1), null, { timeout: ms });
+      try { await page.waitForFunction(() => !!(window.gifosAgent && window.gifosAgent.version >= 1), null, { timeout: ms }); }
+      catch (e) { const c = coded('page-not-ready', 'The page did not offer its agent API in ' + Math.round(ms / 1000) + ' s (' + String((e && e.message) || e).split('\n')[0] + ').'); c.cause = e; throw c; }
     },
     async call(name, args) {
       if (closed) return { ok: false, error: 'This meeting is closed.' };
