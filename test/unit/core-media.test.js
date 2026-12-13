@@ -8,7 +8,7 @@ import path from 'node:path';
 import { coreTransport, Meeting } from '../../src/index.js';
 import { signSite, testKey } from './signed-site.js';
 
-const NO_MEDIA_PLANE = "This site's GifOS core cannot carry a seat's media with no browser yet (it is older than core mode); join without { core: true } to use a browser.";
+const NO_MEDIA_PLANE = "This site's GifOS core cannot carry a seat's media with no browser yet (it is older than core mode).";
 
 const fakeFetch = (files) => async (url) => {
   const p = new URL(url).pathname;

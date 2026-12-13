@@ -1,6 +1,6 @@
 # Core mode: which code runs on the agent's computer
 
-`join(url, { core: true })` runs the GifOS meeting core in the agent's own Node process, loaded from the meeting's
+A plain `join(url)` (the default since 0.9.0; `{ core: true }` says the same) runs the GifOS meeting core in the agent's own Node process, loaded from the meeting's
 site. A meeting link is untrusted input: anyone can paste a link into a chat that an agent reads. Before this change
 the SDK fetched `<origin>/js/core/node.js` and ran it with `vm.runInThisContext` and a `require` that allowed every Node
 built-in module, so a hostile site could read and write files and start programs on the agent's computer.
@@ -27,9 +27,10 @@ Two rules now hold. The first is the boundary; the second limits the damage if t
   throws, as there is no page); what it fetches while it runs is data.
 - Any site may serve a signed core (a mirror, a self-hosted relay): trust comes from the signature, not the origin.
 - An unsigned site, a bad signature or a changed file fails the join with one plain sentence, for example
-  "This site's GifOS core is not signed by GifOS, so it will not run on this computer. Join without { core: true }
-  to use a browser instead." A seat runs the core only when the operator asks for it (`core: true`).
-- The operator (never the link) can trust another key with `join(url, { core: true, coreKeys: [base64 key] })`, for
+  "This site's GifOS core is not signed by GifOS, so it will not run on this computer. To use a browser instead (it
+  needs Playwright), pass { core: false }." (code `core-unavailable`). There is no silent fallback: the operator
+  chooses a browser with `core: false`, never the site.
+- The operator (never the link) can trust another key with `join(url, { coreKeys: [base64 key] })`, for
   a self-built core or a test. It replaces the pinned list.
 - Replay: the SDK pins a minimum build (`MIN_CORE_BUILD`, 0.9.28 now) and refuses an older signed core.
 - Key rotation: the pinned keys are a list; a new key ships in an SDK release before cores are signed with it.
@@ -87,7 +88,7 @@ to the host's `Function` and from there to `process`. So the core runs in its ow
 
 ## What this covers
 
-The same transport serves the Node package's `join({ core: true })`, the Python package (through `gifos-agent-stdio`)
+The same transport serves the Node package's plain `join()`, the Python package (through `gifos-agent-stdio`)
 and the MCP Meeting Bot's core mode (`GIFOS_BOT_MODE=core`, through this package). Tests: `test/unit/core-trust.test.js`
 serves a hostile site (a `node.js` that tries `fs`, `child_process`, workers, `process.env` and this process's stdout):
 unsigned, signed by another key, changed after signing, a tampered list, an unlisted file, an old build, and signed

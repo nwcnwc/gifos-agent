@@ -7,7 +7,7 @@ A small computer with a camera can be on GifOS with no browser and no screen, in
 - **A private camera** (a security camera): a hosted meeting with a room password. Only people who know the
   password see it.
 
-Either way the camera is the room's host. The meeting's own core runs on the camera computer (core mode, no
+Either way the camera is the room's host. The meeting's own core runs on the camera computer (the default join, no
 browser) and sends each H.264 picture, as it is, to each viewer over that viewer's own encrypted connection
 (DTLS-SRTP, as for any camera). Viewers need nothing but a browser.
 
@@ -359,7 +359,7 @@ page of channels. Listing, changing and unlisting are signed orders from the roo
 ```js
 import { join, h264Process, pipeCamera } from '@gifos-app/agent';
 const meet = await join('https://gifos.app/cast#room=my-shelf-cam', {
-  name: "Shelf cam (Sam's camera)", core: true, camera: 'h264', hostPassword, credentials: 'pass.gif', voice: false,
+  name: "Shelf cam (Sam's camera)", camera: 'h264', hostPassword, credentials: 'pass.gif', voice: false,
 });
 const feed = await pipeCamera(meet, h264Process('rpicam-vid', ['-t', '0', '-n', '--codec', 'h264', '--inline', '--intra', '15', '-o', '-']));
 const { url } = await meet.tv.list({ title: 'Shelf cam', desc: 'A camera on a shelf.', category: 'chat' });

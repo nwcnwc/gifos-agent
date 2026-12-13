@@ -93,12 +93,12 @@ class MeetingTest(unittest.TestCase):
     def run_async(self, coro):
         return asyncio.run(coro)
 
-    def test_join_defaults_to_browser_mode(self):
+    def test_join_defaults_to_the_core(self):
         async def go():
             meet = await join("https://example.invalid/meet#room=x", name="Pyra", owner="Sam", command=CMD)
-            self.assertFalse(meet.core)
+            self.assertTrue(meet.core)
             log = (await meet.call("echo"))["log"]
-            self.assertIs(log[0]["opts"]["core"], False)      # core=False is what goes to the seat
+            self.assertIs(log[0]["opts"]["core"], True)       # a plain join asks the seat for the core
             self.assertEqual(log[0]["opts"]["owner"], "Sam")
             await meet.leave()
         self.run_async(go())
@@ -131,6 +131,15 @@ class MeetingTest(unittest.TestCase):
             r2 = await meet.stage_play("clip.webm")
             await meet.leave()
             self.assertEqual((await asyncio.wait_for(r2["ended"], 5))["why"], "closed")
+        self.run_async(go())
+
+    def test_core_false_is_the_browser_seat(self):
+        async def go():
+            meet = await join("https://example.invalid/meet/x", name="Pyra", owner="Sam", core=False, command=CMD)
+            self.assertFalse(meet.core)
+            log = (await meet.call("echo"))["log"]
+            self.assertIs(log[0]["opts"]["core"], False)
+            await meet.leave()
         self.run_async(go())
 
     def test_core_true_joins_through_the_bridge(self):

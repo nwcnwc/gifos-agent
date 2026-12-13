@@ -67,10 +67,13 @@ export function seated(meet, ms) {
 
 // join(url, { name, owner?, core?, tts?, voice?, password?, hostPassword?, listed?, credentials?, relay?, profile?, debugLogDir?, headless?, joinMs?, chromium?, meshC? }) -> Meeting
 // chromium: a Playwright `chromium` you already load (your own Playwright install); by default the SDK loads its own.
-// core: true joins with no browser: the meeting's own core, signed by GifOS, runs in a sandboxed child process (loaded
+// A plain join() joins with no browser: the meeting's own core, signed by GifOS, runs in a sandboxed child process (loaded
 // from the meeting's site; docs/core-trust.md; coreKeys trusts your own signing key instead) over real WebRTC.
+// core: true is that default, said out loud. core: false drives the meeting page in a browser (Playwright) instead; it is the
+// only way to use headless, chromium, args and the Stage's file player (meet.stage.play). There is no silent fallback: a
+// core that cannot run here rejects with code 'core-unavailable' and a last sentence that names { core: false }.
 // Voice, ears and pictures go through the core's Node media plane; the seat takes its row's duties like any seat.
-// camera: 'h264' (core only): the seat's camera is an H.264 encoder (a camera module, rpicam-vid, ffmpeg); its links
+// camera: 'h264' (core only; rejects with { core: false }): the seat's camera is an H.264 encoder (a camera module, rpicam-vid, ffmpeg); its links
 // offer H.264 and meet.video.out.open({ codec: 'h264' }) takes the encoder's access units with no re-encode (src/h264.js
 // pipeCamera feeds it from a process or a file). Without it a core seat has no camera of its own.
 // meshC (core only, for tests): room shape C (2..5). deriveMeet folds a C other than 5 into the relay session id: every seat of the room
@@ -88,11 +91,25 @@ export function seated(meet, ms) {
 // moves it only for the floor and an emergency. A core seat starts on the live release (version.json "latest", the
 // signed /versions/<x>/ folder), the release the meeting's people run; edge: true starts it on the site root (the edge
 // build). Sent to the door (a password change, a ban), it emits 'left' { reason }.
+// Options that only mean something with a browser. Passed without { core: false } they are an error: the mode is never guessed from options.
+export const BROWSER_ONLY_OPTIONS = Object.freeze(['headless', 'chromium', 'args']);
+const CORE_FALSE = ' To use a browser instead (it needs Playwright), pass { core: false }.';
+
+// The one decision: the core unless the caller asked for the browser with core: false.
+export function joinMode(opts = {}) {
+  const c = opts.core;
+  if (c !== undefined && c !== null && typeof c !== 'boolean') throw coded('invalid-option', 'core is true (the default: no browser) or false (a browser, needs Playwright).');
+  if (c === false) return 'browser';
+  for (const k of BROWSER_ONLY_OPTIONS) if (opts[k] !== undefined) throw coded('invalid-option', k + ' only means something in a browser: pass { core: false } to join with one (needs Playwright), or drop ' + k + '.');
+  return 'core';
+}
+
 export async function join(url, opts = {}) {
   const name = agentName(opts.name, opts.owner);
+  const mode = joinMode(opts);
   let store = {};
   if (opts.camera && opts.camera !== 'h264') throw coded('invalid-option', "camera is 'h264' (an H.264 encoder's output), the only encoded camera a core seat takes.");
-  if (opts.camera && !opts.core) throw coded('invalid-option', "camera: 'h264' needs core mode (join with { core: true }); in a browser the page makes its own camera.");
+  if (opts.camera && mode === 'browser') throw coded('invalid-option', "camera: 'h264' is for the core (the default); in a browser ({ core: false }) the page makes its own camera.");
   if (opts.roomPassword && !opts.hostPassword) throw coded('invalid-option', 'roomPassword needs hostPassword: the room\'s host sets its door password.');
   if (opts.hostPassword) {
     const h = hostLink(url, opts.hostPassword);
@@ -105,7 +122,14 @@ export async function join(url, opts = {}) {
   } else if (opts.listed) throw coded('invalid-option', 'listed needs hostPassword: only the room\'s host keeps its listing live.');
   // The agent's own profile keeps its person key, so it is the same person across joins.
   const profile = opts.profile || path.join(os.homedir(), '.gifos-agent', slug(name) + '-' + crypto.createHash('sha256').update(name).digest('hex').slice(0, 6));
-  if (opts.core) return joinCore(url, name, profile, Object.assign({}, opts, { store }));
+  if (mode === 'core') {
+    try { return await joinCore(url, name, profile, Object.assign({}, opts, { store })); }
+    catch (e) {
+      // No fallback to a browser: say how to ask for one. The message ends with this sentence, the code stays.
+      if (e && e.code === 'core-unavailable' && !String(e.message).endsWith(CORE_FALSE)) e.message = String(e.message).replace(/\s+$/, '') + CORE_FALSE;
+      throw e;
+    }
+  }
   const chromium = opts.chromium || (await import('playwright')).chromium;
   const { context, used } = await launch(chromium, profile, opts);
   const page = context.pages()[0] || await context.newPage();
@@ -151,7 +175,7 @@ async function lockRoom(meet, pw, ms = 30000) {
 
 async function joinCore(url, name, profile, opts) {
   const tts = opts.tts || (opts.voice === false ? null : await kokoroTts(opts.kokoro || {}));   // the voice first: the seat speaks through the core's media plane
-  const transport = await coreTransport(agentUrl(url), { name, relay: opts.relay, room: roomOf(url), password: opts.password, profile, coreKeys: opts.coreKeys, log: opts.log, meshC: opts.meshC, store: opts.store, camera: opts.camera, debugLogDir: opts.debugLogDir, followReleases: opts.followReleases, edge: opts.edge, xv: opts.xv, xvOptions: opts.xvOptions });
+  const transport = await (opts._core || coreTransport)(agentUrl(url), { name, relay: opts.relay, room: roomOf(url), password: opts.password, profile, coreKeys: opts.coreKeys, log: opts.log, meshC: opts.meshC, store: opts.store, camera: opts.camera, debugLogDir: opts.debugLogDir, followReleases: opts.followReleases, edge: opts.edge, xv: opts.xv, xvOptions: opts.xvOptions });
   const meet = new Meeting(transport, { tts });
   meet.core = true;
   meet.link = url;

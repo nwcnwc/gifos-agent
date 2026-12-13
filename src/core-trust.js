@@ -21,7 +21,7 @@ export function buildBefore(a, b) {
   return false;
 }
 
-const NOT_SIGNED = 'This site\'s GifOS core is not signed by GifOS, so it will not run on this computer. Join without { core: true } to use a browser instead.';
+const NOT_SIGNED = 'This site\'s GifOS core is not signed by GifOS, so it will not run on this computer.';
 
 export function signedBytes(build, files) {
   const paths = Object.keys(files).sort();
@@ -82,15 +82,15 @@ export async function openSignedCore(origin, opts = {}) {
   const s = await get(SIG_PATH);
   if (s.status === 404 && !opts.sigOnly) {
     const n = await get('js/core/node.js');
-    if (n.status) throw coded('core-unavailable', 'This site has no GifOS core for agents (' + new URL('js/core/node.js', base).href + ' answered ' + n.status + '). Join without { core: true }.');
+    if (n.status) throw coded('core-unavailable', 'This site has no GifOS core for agents (' + new URL('js/core/node.js', base).href + ' answered ' + n.status + ').');
     throw coded('core-unavailable', NOT_SIGNED);
   }
-  if (s.status) throw coded('core-unavailable', 'This site has no GifOS core for agents (' + new URL(SIG_PATH, base).href + ' answered ' + s.status + '). Join without { core: true }.');
+  if (s.status) throw coded('core-unavailable', 'This site has no GifOS core for agents (' + new URL(SIG_PATH, base).href + ' answered ' + s.status + ').');
   if (s.bytes.length > MAX_LIST) throw coded('core-unavailable', NOT_SIGNED);
   let doc; try { doc = JSON.parse(s.text); } catch (e) { throw coded('core-unavailable', NOT_SIGNED); }
   const list = verifyList(doc, keys);
   if (!list) throw coded('core-unavailable', NOT_SIGNED);
-  if (buildBefore(list.build, MIN_CORE_BUILD)) throw coded('core-unavailable', 'This site serves an old GifOS core (' + list.build + '); this agent runs ' + MIN_CORE_BUILD + ' or later. Join without { core: true }, or use a newer meeting site.');
+  if (buildBefore(list.build, MIN_CORE_BUILD)) throw coded('core-unavailable', 'This site serves an old GifOS core (' + list.build + '); this agent runs ' + MIN_CORE_BUILD + ' or later. Use a newer meeting site.');
   if (!list.files['js/core/node.js']) throw coded('core-unavailable', NOT_SIGNED);
   const read = async (rel) => {
     if (!Object.prototype.hasOwnProperty.call(list.files, rel)) throw coded('core-unavailable', NOT_SIGNED);

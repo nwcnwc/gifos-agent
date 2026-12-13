@@ -69,7 +69,7 @@ function siteHasMediaPlane(filesJson) {
   } catch (e) { return false; }
 }
 
-const NO_MEDIA_PLANE = "This site's GifOS core cannot carry a seat's media with no browser yet (it is older than core mode); join without { core: true } to use a browser.";
+const NO_MEDIA_PLANE = "This site's GifOS core cannot carry a seat's media with no browser yet (it is older than core mode).";
 
 // The agent's localStorage, kept in its profile folder: its person key lives there, so it is the same person across joins.
 const MAX_KEYS = 512, MAX_VALUE = 256 * 1024;
@@ -114,7 +114,7 @@ function profileStore(dir) {
 const RESTARTS = new Set(['update', 'resume', 'too-old']);
 const RESTART_MAX = 5, RESTART_WINDOW_MS = 10 * 60 * 1000;   // more restarts than this in the window: the seat stops (a loop)
 export async function coreTransport(url, cfg = {}) {
-  if (+process.versions.node.split('.')[0] < 22) throw coded('core-unavailable', 'Joining with { core: true } needs Node 22 or later (this is Node ' + process.versions.node + ').');
+  if (+process.versions.node.split('.')[0] < 22) throw coded('core-unavailable', 'Core mode needs Node 22 or later (this is Node ' + process.versions.node + ').');
   const origin = new URL(url).origin;
   const store = profileStore(cfg.profile);
   // what the Playwright transport's start script sets in the page's storage

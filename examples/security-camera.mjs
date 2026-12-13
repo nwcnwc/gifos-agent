@@ -126,7 +126,7 @@ const FIRST_PICTURE_MS = 30000;   // an encoder pipe that sends no picture this 
 let stopping = false;   // our own stop (SIGTERM from the supervisor): its leave and the source's end are no failure
 const joinRoom = () => join(SITE + (cast ? '/cast' : '/meet') + '#room=' + encodeURIComponent(room), {
   name: NAME,
-  core: true,                 // no browser: the meeting's own signed core runs in this process tree
+  // no browser: a plain join() runs the meeting's own signed core in this process tree
   camera: 'h264',             // the seat's camera is the encoder's H.264
   hostPassword,               // this seat hosts the room
   roomPassword: roomPassword || undefined,   // and sets its door password (a private camera)

@@ -85,6 +85,7 @@ async def main():
 
     async def host_room():
         meet = await join(site + "/cast#room=" + a.room, name=a.name, voice=False,
+                          core=False,                          # a browser seat: stage_play drives the page's own Rebroadcast sheet
                           host_password=password,              # this seat is the room's host
                           listed=a.listed,                     # keep the room's gifos.tv listing live while it hosts
                           credentials=a.credentials,           # a pass or subscription file

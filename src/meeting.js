@@ -268,7 +268,7 @@ export class Meeting {
   // again there). onReopen(fn): the camera is open again on the seat that came back (ask the encoder for a keyframe).
   // live: the camera is on the air now.
   async _h264Out(o = {}) {
-    if (!this.core || typeof this.t.writeAu !== 'function') throw new Error('An H.264 camera needs core mode: join with { core: true, camera: \'h264\' }.');
+    if (!this.core || typeof this.t.writeAu !== 'function') throw new Error('An H.264 camera needs the core (the default): join with { camera: \'h264\' } and without { core: false }.');
     const rec = await this._open('camera', 'camera.open', { blur: o.blur === undefined ? 0 : o.blur }, { closeName: 'camera.close' });
     const self = this;
     return {
@@ -308,7 +308,7 @@ export class Meeting {
   // Browser mode only: it drives the page's own Rebroadcast sheet.
   async _play(file, o = {}) {
     if (this.closed) throw new Error('This meeting is closed.');
-    if (typeof this.t.playFile !== 'function') throw new Error('Playing a file to the Stage needs browser mode (join without { core: true }).');
+    this._needBrowser('meet.stage.play');
     const path = await import('node:path');
     const fs = await import('node:fs');
     const abs = path.resolve(String(file || ''));
@@ -348,16 +348,22 @@ export class Meeting {
 
   // What is playing on the Stage now: { pos, len, paused, skips, trace } or null.
   async _playing() {
-    if (typeof this.t.playing !== 'function') return null;
+    this._needBrowser('meet.stage.playing');
     const st = await this.t.playing();
     return st && st.playing ? { pos: st.pos, len: st.len, paused: st.paused, skips: st.skips, trace: st.trace } : null;
   }
 
   async _stopPlaying() {
+    this._needBrowser('meet.stage.stop');
     if (typeof this.t.stopPlaying !== 'function') throw new Error('Nothing is playing on the Stage.');
     const r = await this.t.stopPlaying();
     if (!r || r.ok === false) throw new Error((r && r.error) || 'Nothing is playing on the Stage.');
     return r;
+  }
+
+  // A method that drives the meeting page itself (the Stage's file player) has no core equivalent: say so by code.
+  _needBrowser(what) {
+    if (this.core || typeof this.t.playFile !== 'function') throw coded('not-on-core', what + ' needs the browser seat: this seat runs on the core (the default). Join with { core: false } to use a browser (it needs Playwright).');
   }
 
   tools() { return toolsFor(this); }

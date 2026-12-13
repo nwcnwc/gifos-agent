@@ -334,7 +334,7 @@ class Meeting:
 
     async def stage_play(self, file, start_at=0, clear=False, guard=True):
         """Play a video file (WebM or MP4) to the Stage, as the host of a broadcast does with Rebroadcast ("Choose a
-        video"); viewers see it marked Prerecorded. Browser mode, from a broadcast page this seat hosts
+        video"); viewers see it marked Prerecorded. Browser seat only (join with core=False), from a broadcast page this seat hosts
         (gifos.app/cast#room=..., join with host_password=). Returns once the film moves: {"file", "pos", "len",
         "ended"}, where "ended" is a future of {"pos", "len", "early", "skips", "why"} for when it stops.
         start_at: seconds into the film. clear: pick "No blur" whenever the room offers it to a rebroadcast's host.
@@ -433,14 +433,16 @@ class Meeting:
         await self.leave()
 
 
-async def join(url, name=None, owner=None, core=False, password=None, relay=None, profile=None, join_ms=None, command=None, core_keys=None, tts=None, voice=None, host_password=None, listed=None, credentials=None, follow_releases=True):
-    """Join a meeting and return its Meeting once the seat is in. The Node seat drives the meeting page in a Chrome or
+async def join(url, name=None, owner=None, core=True, password=None, relay=None, profile=None, join_ms=None, command=None, core_keys=None, tts=None, voice=None, host_password=None, listed=None, credentials=None, follow_releases=True):
+    """Join a meeting and return its Meeting once the seat is in. With core=False the Node seat drives the meeting page in a Chrome or
     Edge already on this computer (or a Chromium installed for Playwright; GIFOS_CHROME names one). The name must say
     whose agent it is ("Ada (Sam's assistant)", or name="Ada", owner="Sam"). A room with a password raises
     MeetingError: ask your human for it and pass password=. tts: text -> WAV bytes or (pcm, rate), sync or async, the
     voice of say(); without it the Node seat's own voice (kokoro-js) is used; voice=False turns that off.
-    core=True joins with no browser: it runs through gifos-agent-stdio's core transport (the meeting's GifOS-signed
-    core in a sandboxed child; Node 22+). core_keys: public keys (base64) to trust for a core you signed yourself.
+    core=True (the default) joins with no browser: it runs through gifos-agent-stdio's core transport (the meeting's
+    GifOS-signed core in a sandboxed child; Node 22+). core=False drives the meeting page in a browser (needs a Chrome or
+    Edge; Node 20+): the only mode for stage_play / stage_playing / stage_stop. If the core cannot run here, join raises
+    MeetingError with a last sentence naming core=False; it never opens a browser by itself. core_keys: public keys (base64) to trust for a core you signed yourself.
     host_password: host the link's hosted room (the seat holds the room's host key; the password stays on this
     computer). A link with no v= gets this password's room; meet.link is the room's link. listed: the room's gifos.tv
     listing address (from "Publish to GifOS.tv"): the page keeps it live while this seat hosts. credentials: a

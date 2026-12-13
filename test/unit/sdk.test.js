@@ -149,7 +149,7 @@ test('join() drives a Playwright chromium the caller hands it', async () => {
     executablePath: () => process.execPath,   // a file that exists: the SDK's last candidate
     async launchPersistentContext(dir, o) { seen.push({ dir, headless: o.headless }); throw new Error('no browser in this test'); },
   };
-  await assert.rejects(join('https://gifos.app/meet/abc', { name: "Ada (Sam's assistant)", chromium, profile: '/nonexistent/agent-profile' }), /Chrome or Edge|GIFOS_CHROME/);
+  await assert.rejects(join('https://gifos.app/meet/abc', { name: "Ada (Sam's assistant)", core: false, chromium, profile: '/nonexistent/agent-profile' }), /Chrome or Edge|GIFOS_CHROME/);
   assert.ok(seen.length >= 1, 'the given chromium was asked to launch');
   assert.equal(seen[0].dir, '/nonexistent/agent-profile');
 });

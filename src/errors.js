@@ -1,6 +1,6 @@
 // Errors that say what they are. join() and joinCore reject with an Error whose `code` is one of these strings; the
 // message stays the human sentence. A caller that must choose between the core and a browser reads the code, never the
-// message: only 'core-unavailable' means "this host or site cannot run the core" (use a browser); every other code is
+// message: only 'core-unavailable' means "this host or site cannot run the core" (join() says so: pass { core: false } for a browser); every other code is
 // the same on either path. README.md "Error codes" lists them all.
 export const CODES = Object.freeze({
   password: 'the room asks for a password',
@@ -12,6 +12,7 @@ export const CODES = Object.freeze({
   'browser-unavailable': 'no browser to drive (browser mode)',
   'page-not-ready': 'the page never offered its agent API (browser mode)',
   'invalid-option': 'a join option or the agent name is not valid',
+  'not-on-core': 'a method that needs the browser seat (the Stage file player) was called on a core seat; join with { core: false }',
   'lock-failed': 'the hosted room password could not be set',
   closed: 'the meeting is closed',
   'page-error': 'the meeting page refused or failed an action',

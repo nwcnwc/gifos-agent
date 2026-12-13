@@ -40,11 +40,11 @@ test('hostLink: fills in v=, keeps a matching v=, refuses another room\'s v=', (
   assert.throws(() => hostLink('https://gifos.app/cast', 'pw1'), /names its room/);
 });
 
-test('join: listed and roomPassword need hostPassword; an H.264 camera needs core mode', async () => {
+test('join: listed and roomPassword need hostPassword; an H.264 camera is for the core', async () => {
   const { join } = await import('../../src/index.js');
   await assert.rejects(join('https://gifos.app/cast#room=demo-room', { name: "TV (Sam's assistant)", listed: 'https://gifos.tv/x' }), /listed needs hostPassword/);
   await assert.rejects(join('https://gifos.app/meet#room=demo-room', { name: "Cam (Sam's assistant)", roomPassword: 'pw' }), /roomPassword needs hostPassword/);
-  await assert.rejects(join('https://gifos.app/meet#room=demo-room', { name: "Cam (Sam's assistant)", camera: 'h264' }), /needs core mode/);
+  await assert.rejects(join('https://gifos.app/meet#room=demo-room', { name: "Cam (Sam's assistant)", camera: 'h264', core: false }), /is for the core/);
   await assert.rejects(join('https://gifos.app/meet#room=demo-room', { name: "Cam (Sam's assistant)", camera: 'vp8', core: true }), /camera is 'h264'/i);
 });
 
@@ -97,8 +97,10 @@ test('stage.play: the page answers a refusal; a missing file and core mode are e
   await assert.rejects(new Meeting(playTransport({ start: { ok: false, error: 'This page has no Rebroadcast button.' }, states: [] })).stage.play(tmpFile()), /no Rebroadcast button/);
   await assert.rejects(new Meeting(playTransport({ states: [] })).stage.play('/nonexistent/clip.webm'), /No such file/);
   const core = { onEvent() {}, async call() { return { ok: true }; }, async close() {} };
-  await assert.rejects(new Meeting(core).stage.play(tmpFile()), /browser mode/);
-  assert.equal(await new Meeting(core).stage.playing(), null);
+  const notOnCore = (e) => e.code === 'not-on-core' && /core: false/.test(e.message);
+  await assert.rejects(new Meeting(core).stage.play(tmpFile()), notOnCore);
+  await assert.rejects(new Meeting(core).stage.playing(), notOnCore);
+  await assert.rejects(new Meeting(core).stage.stop(), notOnCore);
   const t = playTransport({ states: [{ playing: true, pos: 1, len: 100 }] });
   const meet = new Meeting(t);
   const r = await meet.stage.play(tmpFile());

@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.9.0
+
+A plain join() now joins without a browser (the meeting's signed core). Pass { core: false } for the browser bot.
+
+- What changes for you: `join(url, opts)` runs the meeting's own GifOS-signed core in a sandboxed child process (Node 22+)
+  unless you pass `core: false`. `core: true` still works and now says what the default says, so you may drop it.
+  Python's `join()` follows (`core=True` by default, `core=False` for the browser); Python package 0.4.0. The stdio seat
+  (`gifos-agent-stdio`) takes the same switch: `"core": false` in the join opts for a browser.
+- A browser is still needed for: playing a file to the Stage (`meet.stage.play`, `meet.stage.playing`,
+  `meet.stage.stop`: the page's own Rebroadcast sheet), for driving your own Playwright (`headless`, `chromium`, `args`,
+  and `connect(page)`), and for any code that reaches into `meet.page` or `meet.browser`. We found no recording, snapshot or
+  speech-to-text of the bot's own in this package; if you built those over the browser's page, add `core: false`.
+- No silent fallback. If the core cannot run here (Node older than 22, a missing media module, a site whose core is not
+  signed by GifOS, an older core), `join()` rejects with `code: 'core-unavailable'` and the message ends with
+  "To use a browser instead (it needs Playwright), pass { core: false }." Nothing opens a browser for you.
+- A browser-only option (`headless`, `chromium`, `args`) without `core: false` rejects with `code: 'invalid-option'`
+  naming the option and `{ core: false }`. The mode is never guessed from your options. `camera: 'h264'` is core only and now
+  rejects with `{ core: false }`.
+- The Stage's file player on a core seat rejects with the new `code: 'not-on-core'` (before: a plain error, and
+  `meet.stage.playing()` quietly answered `null`). New exports: `joinMode`, `BROWSER_ONLY_OPTIONS`.
+- The core-unavailable messages no longer carry their own "join without { core: true }" sentence (it would now be
+  wrong); `join()` adds the one above. Calling `coreTransport()` directly gives the plain reason.
+- `gifos-agent-stdio` leaves the voice on in core mode (it was forced off there), so Python's `say()` without a `tts=`
+  uses the seat's kokoro-js on the core as it did in the browser.
+- Footprint, measured in our rig: about 0.2-0.35 GB and under a tenth of a core for a core seat, against about 2 GB and
+  half a core for the browser bot.
+
 ## 0.8.2
 
 - A full door is not the end of a core seat. A seat turned away at a full hosted room now reports `full` ({ limit }) and

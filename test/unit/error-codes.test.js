@@ -25,7 +25,7 @@ const fakeFetch = (files) => async (url) => {
 const code = (c) => (e) => { assert.equal(e.code, c, 'code of: ' + e.message); return true; };
 
 test('every code is listed and documented', () => {
-  for (const c of ['password', 'full', 'left', 'timeout', 'core-unavailable', 'site-unreachable', 'browser-unavailable', 'page-not-ready', 'invalid-option', 'lock-failed', 'closed', 'page-error']) assert.ok(ERROR_CODES[c], c);
+  for (const c of ['password', 'full', 'left', 'timeout', 'core-unavailable', 'site-unreachable', 'browser-unavailable', 'page-not-ready', 'invalid-option', 'not-on-core', 'lock-failed', 'closed', 'page-error']) assert.ok(ERROR_CODES[c], c);
 });
 
 test('seated(): password, left (with its reason), full and timeout each carry their code', async () => {
@@ -51,7 +51,7 @@ test('Meeting.call: closed and a page that refuses', async () => {
 test('join() options and the name: invalid-option', async () => {
   assert.throws(() => agentName('Sam'), code('invalid-option'));
   await assert.rejects(join('https://x.test/meet#room=a', { name: NAME, camera: 'mjpeg', core: true }), code('invalid-option'));
-  await assert.rejects(join('https://x.test/meet#room=a', { name: NAME, camera: 'h264' }), code('invalid-option'));
+  await assert.rejects(join('https://x.test/meet#room=a', { name: NAME, camera: 'h264', core: false }), code('invalid-option'));
   await assert.rejects(join('https://x.test/meet#room=a', { name: NAME, roomPassword: 'x' }), code('invalid-option'));
   await assert.rejects(join('https://x.test/meet#room=a', { name: NAME, listed: 'https://tv.test/x' }), code('invalid-option'));
   await assert.rejects(join('https://x.test/meet#room=a', { name: NAME, hostPassword: 'h', listed: 'nope' }), code('invalid-option'));

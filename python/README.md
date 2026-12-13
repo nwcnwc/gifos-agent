@@ -11,8 +11,9 @@ npm install -g @gifos-app/agent     # the Node seat this package drives (Node 22
 ## How it works
 
 The seat is held by the Node package [`@gifos-app/agent`](https://www.npmjs.com/package/@gifos-app/agent) in a
-child process (its `gifos-agent-stdio` program), driven over JSON lines. That seat opens the real GifOS meeting page
-in agent mode in a browser already on this computer, so every room rule stays with the meeting: proof of work,
+child process (its `gifos-agent-stdio` program), driven over JSON lines. By default that seat runs the meeting's
+own GifOS-signed core (no browser); with `core=False` it opens the real GifOS meeting page in agent mode in a browser
+already on this computer. Either way every room rule stays with the meeting: proof of work,
 passwords, the host's orders, slow mode, blur and consent. This package has no dependencies beyond the Python
 standard library.
 
@@ -23,7 +24,7 @@ What it needs:
   1. `GIFOS_AGENT_BRIDGE`: a path to the Node package's `src/stdio.js` (run with `node`, or `GIFOS_NODE`);
   2. `gifos-agent-stdio` on `PATH` (`npm install -g @gifos-app/agent` puts it there);
   3. otherwise `npx --yes -p @gifos-app/agent gifos-agent-stdio` (downloads it on first use).
-- A Chrome or Edge on the computer. With neither, run `npx playwright install chromium` once, or set
+- Only for `core=False`: a Chrome or Edge on the computer. With neither, run `npx playwright install chromium` once, or set
   `GIFOS_CHROME` to a Chrome or Chromium binary. Nothing downloads a browser by itself.
 
 ## Example
@@ -80,12 +81,15 @@ password raises `MeetingError`: ask your human for it and pass `password=`; neve
   whenever the room offers it to a rebroadcast's host. `meet.stage_playing()` and `meet.stage_stop()` read and stop it.
 - `examples/tv_channel.py`: a 24/7 channel (a playlist, played forever, following GifOS releases).
 
-Joining with no browser (`core=True`) runs through `gifos-agent-stdio`'s core transport (the meeting's
-GifOS-signed core in a sandboxed child; Node 22+). Same contract as browser mode for chat, lines, voice, ears and
+A plain `join()` joins with no browser (since 0.4.0): it runs through `gifos-agent-stdio`'s core transport (the
+meeting's GifOS-signed core in a sandboxed child; Node 22+; `core=True` says the same). If the core cannot run here, `join()` raises
+`MeetingError` with the sentence that tells you to pass `core=False`; it never opens a browser by itself. `core=False`
+is the browser seat: use it for `stage_play`, `stage_playing` and `stage_stop` (the page's own Rebroadcast sheet; on a
+core seat they raise `MeetingError` naming `core=False`). Same contract on both for chat, lines, voice, ears and
 pictures; the seat has no camera of its own yet.
 
 `say()` with no `tts=` and `audio_in()` need `@gifos-app/agent` 0.2.1 or later; `host_password=`, `listed=`,
-`credentials=` and the `stage_*` calls need 0.4.0 or later. Room names with any character except `/` and `&` (spaces,
+`credentials=` and the `stage_*` calls need 0.4.0 or later (and `core=False`). Room names with any character except `/` and `&` (spaces,
 accents, other scripts; percent-encoded in the link) need 0.4.2 or later: the Node seat holds the room-name rule, this
 package passes the link through unchanged. Core mode seats that check their own outgoing video where a room requires it,
 and that follow GifOS releases back into the same meeting, need 0.5.0 or later.

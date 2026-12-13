@@ -36,6 +36,7 @@ const playlist = () => readJson(playlistFile, []).map((c) => ({ ...c, path: path
 async function hostRoom() {
   const meet = await join(SITE + '/cast#room=' + room, {
     name: NAME,
+    core: false,                               // a browser seat: meet.stage.play drives the page's own Rebroadcast sheet (needs Playwright)
     hostPassword: password,                    // this seat is the room's host
     listed: opt('listed'),                     // keep the room's gifos.tv listing live while it hosts
     credentials: opt('credentials'),           // a pass or subscription file: room size and the other rights it grants
