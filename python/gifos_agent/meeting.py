@@ -448,6 +448,25 @@ class Meeting:
         await self.leave()
 
 
+async def _stop_seat(proc, grace=5):
+    if proc.returncode is not None:
+        return
+    try:
+        if proc.stdin and not proc.stdin.is_closing():
+            proc.stdin.close()
+        await asyncio.wait_for(proc.wait(), grace)
+        return
+    except (asyncio.TimeoutError, OSError):
+        pass
+    if proc.returncode is None:
+        proc.terminate()
+        try:
+            await asyncio.wait_for(proc.wait(), grace)
+        except asyncio.TimeoutError:
+            proc.kill()
+            await proc.wait()
+
+
 async def join(url, name=None, owner=None, core=False, password=None, relay=None, profile=None, join_ms=None, command=None, core_keys=None, tts=None, voice=None, host_password=None, listed=None, credentials=None, follow_releases=True):
     """Join a meeting and return its Meeting once the seat is in. The Node seat drives the meeting page in a Chrome or
     Edge already on this computer (or a Chromium installed for Playwright; GIFOS_CHROME names one). The name must say
@@ -476,11 +495,12 @@ async def join(url, name=None, owner=None, core=False, password=None, relay=None
             "followReleases": bool(follow_releases)}
     try:
         r = await meet._send({"join": url, "opts": {k: v for k, v in opts.items() if v is not None}})
-    except MeetingError:
+    except BaseException:
+        # refused, cancelled (asyncio.wait_for, Ctrl+C) or failed: the seat must not join on its own with nobody driving it.
+        # Closing its stdin makes it leave (its goodbye goes out); one that does not end soon is stopped. Shielded, so a
+        # second cancel during this cleanup still stops the seat.
         meet._finish()
-        if proc.returncode is None:
-            proc.terminate()
-        await proc.wait()
+        await asyncio.shield(_stop_seat(proc))
         raise
     meet.core = bool(r.get("core"))
     meet.link = r.get("link")

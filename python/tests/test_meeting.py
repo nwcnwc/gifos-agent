@@ -23,6 +23,8 @@ FAKE = textwrap.dedent(r'''
         m = json.loads(raw)
         log.append(m)
         if "join" in m:
+            if m["opts"].get("name") == "Slow":   # a room slow to seat: no answer yet (the seat ends when stdin closes)
+                import os; open(m["opts"]["relay"], "w").write(str(os.getpid())); continue
             if m["opts"].get("name") == "NoOwner":
                 out({"id": m["id"], "ok": False, "error": "The name must say whose agent it is."}); continue
             out({"id": m["id"], "ok": True, "core": bool(m["opts"].get("core")), "link": m["join"] + ("&v=abc" if m["opts"].get("hostPassword") else ""), "state": {"joined": True}})
@@ -171,6 +173,18 @@ class MeetingTest(unittest.TestCase):
             self.assertTrue(meet.closed)
             with self.assertRaises(MeetingError):
                 await meet.chat("after leaving")
+        self.run_async(go())
+
+    def test_join_cancelled_or_timed_out_leaves_no_seat_behind(self):
+        async def go():
+            import tempfile
+            with tempfile.TemporaryDirectory() as d:
+                pidf = os.path.join(d, "pid")
+                with self.assertRaises(asyncio.TimeoutError):
+                    await asyncio.wait_for(join("https://example.invalid/meet/x", name="Slow", owner="Sam", relay=pidf, command=CMD), 1)
+                pid = int(open(pidf).read())
+                with self.assertRaises(ProcessLookupError):   # the seat process is gone, not joining on its own
+                    os.kill(pid, 0)
         self.run_async(go())
 
     def test_join_refused_raises_the_sentence(self):
