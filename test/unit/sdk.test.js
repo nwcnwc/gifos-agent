@@ -132,6 +132,21 @@ test('audio.out and video.out ports write through the contract', async () => {
   assert.equal(t.calls[4][1].text, 'Hello there', 'the words of that audio go with it (the agent\'s own transcript line)');
 });
 
+test('audio.out: a rate the port does not play (8 kHz camera sound) is resampled, so it lasts as long as it should', async () => {
+  const t = fakeTransport({ 'audio.out.open': () => ({ ok: true, port: 'audio.out:1' }) });
+  const meet = new Meeting(t);
+  const out = await meet.audio.out.open({ rate: 8000 });
+  assert.equal(t.calls[0][1].rate, 24000, 'the port opens at a rate it plays');
+  for (let i = 0; i < 10; i++) await out.write(new Int16Array(800).map((_, j) => (j % 8) * 1000));   // 1 s in 100 ms pieces
+  const written = t.calls.filter((c) => c[0] === 'audio.out.write').reduce((n, c) => n + Buffer.from(c[1].pcm, 'base64').length / 2, 0);
+  assert.ok(Math.abs(written / 24000 - 1) < 0.002, '1 s of 8 kHz sound arrives as ' + (written / 24000).toFixed(3) + ' s at the port');
+  const same = await meet.audio.out.open({ rate: 16000 });
+  assert.equal(t.calls.filter((c) => c[0] === 'audio.out.open')[1][1].rate, 16000, 'a rate the port plays is kept');
+  await same.write(new Int16Array([1, 2, 3]));
+  const b = Buffer.from(t.calls[t.calls.length - 1][1].pcm, 'base64');
+  assert.deepEqual([b.readInt16LE(0), b.readInt16LE(2), b.readInt16LE(4)], [1, 2, 3], 'and its samples go as they are');
+});
+
 test('tools(): JSON-schema tools that act in the meeting', async () => {
   const t = fakeTransport();
   const tools = new Meeting(t).tools();

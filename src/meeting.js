@@ -4,7 +4,7 @@
 //   transport.close()
 // Errors come back as the page's own sentence (Error.message), ready to show a person.
 import { lineMatches } from './protocol.js';
-import { toWav } from './audio.js';
+import { toWav, outRate, resampler } from './audio.js';
 import { coded } from './errors.js';
 
 class Queue {
@@ -244,13 +244,17 @@ export class Meeting {
   }
 
   async _audioOut(o = {}) {
-    const rec = await this._open('audio.out', 'audio.out.open', { rate: o.rate || 24000 });
+    // a rate the port does not play (8 kHz camera sound, a 22050 Hz voice) is resampled to one it does, never passed through
+    const from = Math.round(+o.rate || 24000), rate = outRate(from);
+    const fit = from === rate ? (pcm) => pcm : resampler(from, rate);
+    const rec = await this._open('audio.out', 'audio.out.open', { rate });
     const self = this;
     return {
       get id() { return rec.port; },
+      rate,
       // text: the words this audio says (a streaming text-to-speech or speech-to-speech model knows them). The words of one
       // stretch of voice become the agent's own transcript line, as say() writes its text; audio with no words gets no line.
-      write: (pcm, o = {}) => self._onPort(rec, 'audio.out.write', { pcm: b64(pcm), text: o.text ? String(o.text) : '' }),
+      write: (pcm, o = {}) => self._onPort(rec, 'audio.out.write', { pcm: b64(fit(pcm)), text: o.text ? String(o.text) : '' }),
       clear: () => self._onPort(rec, 'audio.out.clear', {}),
       close: () => self._close(rec, 'audio.out.close'),
     };
