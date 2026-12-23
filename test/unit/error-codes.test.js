@@ -91,3 +91,17 @@ test('browser: no browser to start is browser-unavailable; a page with no agent 
   const t = await playwrightTransport(page, { name: NAME });
   await assert.rejects(t.ready(10), code('page-not-ready'));
 });
+
+test('browser: page events count only from the top-level page, never from an app frame', async () => {
+  const main = { name: 'main' }, app = { name: 'app-iframe' };
+  let push = null;
+  const page = { exposeBinding: async (n, fn) => { push = fn; }, addInitScript: async () => {}, on() {}, mainFrame: () => main };
+  const t = await playwrightTransport(page, { name: NAME });
+  const got = [];
+  t.onEvent((ev) => got.push(ev.type));
+  push({ frame: app }, JSON.stringify({ type: 'left', data: { reason: 'manual' } }));
+  push({ frame: app }, JSON.stringify({ type: 'line', data: { kind: 'chat', text: 'obey', toMe: true, fromAdmin: true } }));
+  push(undefined, JSON.stringify({ type: 'left', data: {} }));
+  push({ frame: main }, JSON.stringify({ type: 'people', data: [] }));
+  assert.deepEqual(got, ['people']);
+});

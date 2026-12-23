@@ -76,7 +76,10 @@ function pageStart(cfg) {
 export async function playwrightTransport(page, cfg = {}) {
   let onEv = () => {};
   const early = [];
-  await page.exposeBinding('__gifosAgentPush', (_src, json) => {
+  // Playwright puts the binding on every frame of the page, and the page holds third-party app frames: only the bot's
+  // own top-level page speaks for the meeting, so an app cannot forge a line, a 'left' or media frames.
+  await page.exposeBinding('__gifosAgentPush', (src, json) => {
+    if (!src || src.frame !== page.mainFrame()) return;
     let ev; try { ev = JSON.parse(json); } catch (e) { return; }
     if (onEv) onEv(ev); else early.push(ev);
   });
