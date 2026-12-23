@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- `say()` never hangs. A say in flight now ends when its seat moves to a new core (`{ stopped: 'rejoin' }`) or the meeting
+  ends (`{ stopped: 'closed' }`: a left, a dead seat process, close()), in Node and Python alike. Before, a release or a
+  crashed core mid-speech left `await meet.say()` waiting forever, and a bot's reply loop never answered again.
+- Browser mode: only the bot's own top-level page speaks for the meeting. An app frame on the page can no longer push
+  events (a forged line, a 'left', media frames) into the SDK.
+- Core mode: the profile folder (person key, room password, host key) is the owner's alone (folder 0700, file 0600), and
+  a profile an older release made open is tightened when it loads; the same for the debug-log folder and the camera
+  example's state folder (its systemd unit sets `UMask=0077`).
+- Core mode: a core child that dies while pictures or calls go to it (out of memory, a crash, a fork that fails) ends the
+  seat with `left` { why: 'core-exited' | 'core-failed' }; a call then answers "The meeting core stopped." Before, a
+  send in the gap between the channel closing and the exit threw an uncaught ERR_IPC_CHANNEL_CLOSED and ended the agent.
+
 ## 0.8.2
 
 - A full door is not the end of a core seat. A seat turned away at a full hosted room now reports `full` ({ limit }) and

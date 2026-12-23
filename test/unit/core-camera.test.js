@@ -77,3 +77,20 @@ test('camera h264: a seat joined without camera: h264 gets no media.h264', async
   await meet.leave();
   await t.close();
 });
+
+test('camera h264: the core child dying while pictures and calls go to it ends the seat with left, never an uncaught error', async () => {
+  const { t, meet } = await start({ camera: 'h264' });
+  const cam = await meet.video.out.open({ codec: 'h264' });
+  const left = new Promise((res) => meet.on('left', res));
+  const au = Buffer.from([0, 0, 0, 1, 0x41, 9]);
+  const pump = setInterval(() => { for (let i = 0; i < 20; i++) cam.write(au, Date.now()); meet.state().catch(() => {}); }, 1);
+  await new Promise((r) => setTimeout(r, 50));
+  process.kill(t.pid, 'SIGKILL');
+  const why = await Promise.race([left, new Promise((r) => setTimeout(() => r('no left'), 5000))]);
+  await new Promise((r) => setTimeout(r, 100));
+  clearInterval(pump);
+  assert.notEqual(why, 'no left');
+  assert.equal(why.why, 'core-exited');
+  assert.equal(cam.write(au, 1), false, 'a picture after the end is refused, not sent');
+  await assert.rejects(meet.state(), /closed|stopped/);
+});

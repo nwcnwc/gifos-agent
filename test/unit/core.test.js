@@ -144,3 +144,24 @@ test('core transport: too old for the relay restarts too; a restart loop ends th
   const d = await left;
   assert.equal(d.why, 'restart-loop', 'the sixth restart in ten minutes ends the seat');
 });
+
+test('the core profile (person key, room password, host key) is the owner\'s alone, also one an older SDK made open', async () => {
+  const { profileStore } = await import('../../src/transport-core.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gifos-prof-'));
+  try {
+    const prof = path.join(dir, 'profile');
+    fs.mkdirSync(prof, { mode: 0o755 }); fs.chmodSync(prof, 0o755);
+    fs.writeFileSync(path.join(prof, 'core-storage.json'), '{"gifos_vpw_room":"pw"}', { mode: 0o644 });
+    fs.chmodSync(path.join(prof, 'core-storage.json'), 0o644);
+    const st = profileStore(prof);
+    assert.equal(fs.statSync(prof).mode & 0o777, 0o700, 'an open profile folder is tightened on load');
+    assert.equal(fs.statSync(path.join(prof, 'core-storage.json')).mode & 0o777, 0o600, 'an open profile file is tightened on load');
+    const fresh = path.join(dir, 'fresh');
+    const st2 = profileStore(fresh);
+    st2.set('gifos_vadm_room.v', 'hostkey'); st2.flush();
+    assert.equal(fs.statSync(fresh).mode & 0o777, 0o700);
+    assert.equal(fs.statSync(path.join(fresh, 'core-storage.json')).mode & 0o777, 0o600);
+    st.set('x', 'y'); st.flush();
+    assert.equal(fs.statSync(path.join(prof, 'core-storage.json')).mode & 0o777, 0o600);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

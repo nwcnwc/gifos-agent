@@ -92,9 +92,10 @@ const NAME = (() => {
   console.error('--name must say whose camera it is, such as --name "' + n + ' (Sam\'s camera)", or add --owner Sam.');
   process.exit(2);
 })();
-fs.mkdirSync(STATE, { recursive: true });
+fs.mkdirSync(STATE, { recursive: true, mode: 0o700 });   // its profile holds the room's host key: the owner's alone
+fs.chmodSync(STATE, 0o700);
 const log = (ev, o) => console.log(JSON.stringify({ t: new Date().toISOString(), ev, ...o }));
-const writeJson = (f, o) => { fs.writeFileSync(f + '.tmp', JSON.stringify(o)); fs.renameSync(f + '.tmp', f); };
+const writeJson = (f, o) => { fs.writeFileSync(f + '.tmp', JSON.stringify(o), { mode: 0o600 }); fs.renameSync(f + '.tmp', f); };
 const fail = (m) => { log('fatal', { m }); writeJson(path.join(STATE, 'health.json'), { t: Date.now(), ok: false, why: m }); process.exit(1); };
 
 // The built-in Raspberry Pi camera lines (--camera pi | pi5; picked by the board when not given). A Pi 4, 3 or Zero 2 W

@@ -72,13 +72,22 @@ function siteHasMediaPlane(filesJson) {
 const NO_MEDIA_PLANE = "This site's GifOS core cannot carry a seat's media with no browser yet (it is older than core mode); join without { core: true } to use a browser.";
 
 // The agent's localStorage, kept in its profile folder: its person key lives there, so it is the same person across joins.
+// It also holds a room's password and host key, so the folder is the owner's alone (0700) and the file 0600, as a
+// browser keeps its profile; a folder or file an older SDK made is tightened when the profile loads.
 const MAX_KEYS = 512, MAX_VALUE = 256 * 1024;
-function profileStore(dir) {
+export function privateDir(dir) {
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  fs.chmodSync(dir, 0o700);   // mkdir's mode does not change a folder that is already there
+}
+export function profileStore(dir) {
   const file = dir ? path.join(dir, 'core-storage.json') : null;
   let data = {};
-  if (file) { try { data = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch (e) { data = {}; } }
+  if (file) {
+    try { data = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch (e) { data = {}; }
+    try { if (fs.existsSync(dir)) privateDir(dir); if (fs.existsSync(file)) fs.chmodSync(file, 0o600); } catch (e) {}
+  }
   let timer = null;
-  const save = () => { timer = null; if (!file) return; try { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(file + '.tmp', JSON.stringify(data)); fs.renameSync(file + '.tmp', file); } catch (e) {} };
+  const save = () => { timer = null; if (!file) return; try { privateDir(dir); fs.writeFileSync(file + '.tmp', JSON.stringify(data), { mode: 0o600 }); fs.chmodSync(file + '.tmp', 0o600); fs.renameSync(file + '.tmp', file); } catch (e) {} };
   const soon = () => { if (!timer && file) { timer = setTimeout(save, 200); if (timer.unref) timer.unref(); } };
   return {
     data,
@@ -134,7 +143,7 @@ export async function coreTransport(url, cfg = {}) {
   // a folder that cannot be made) = the log stays in the core's memory (4 MB ring).
   let debugDir = null;
   const wantDir = cfg.debugLogDir || (cfg.profile ? path.join(cfg.profile, 'debug-log') : null);
-  if (wantDir) { try { debugDir = path.resolve(wantDir); fs.mkdirSync(debugDir, { recursive: true }); } catch (e) { debugDir = null; } }
+  if (wantDir) { try { debugDir = path.resolve(wantDir); privateDir(debugDir); } catch (e) { debugDir = null; } }
   const read = (root) => (wr && root.startsWith(wr.root + path.sep) ? [] : ['--allow-fs-read=' + root]);
   // meshC: room shape (2..5). createMeeting opts.globals GIFOS_SCALE.C; only with DEBUG=on in the link (gifos-net.js).
   const meshC = Number.isInteger(+cfg.meshC) && +cfg.meshC >= 2 && +cfg.meshC <= 5 ? +cfg.meshC : 0;
@@ -208,7 +217,7 @@ export async function coreTransport(url, cfg = {}) {
       // before the core runs, so the core still sees an empty environment.
       env: { MALLOC_ARENA_MAX: '2' }, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], serialization: 'json',
     });
-    const me = { child, build: core.build, seated: false };
+    const me = { child, build: core.build, seated: false, gone: false };
     child.stdout.on('data', childLog);
     child.stderr.on('data', childLog);
     const mine = () => cur === me;
@@ -227,14 +236,23 @@ export async function coreTransport(url, cfg = {}) {
       else if (msg.t === 'fail') { failed = String(msg.error || 'The meeting core stopped.').slice(0, 500); settleAll(failed); }
       else if (msg.t === 'reload') onReload(me, msg);
     });
-    child.on('exit', () => {
-      if (!mine() || restarting) return;
+    // THE CHILD'S END, one path: its exit, a fork that failed or a channel error ('error'). Its channel can close a moment
+    // before 'exit' arrives ('disconnect'): from then on nothing is sent to it (a send there is an uncaught error).
+    child.on('disconnect', () => { me.gone = true; });
+    child.on('error', (e) => {
+      me.gone = true;
+      if (!failed && mine()) failed = 'The meeting core stopped: ' + String((e && e.message) || e).slice(0, 300);
+      end();
+    });
+    child.on('exit', () => { me.gone = true; end(); });
+    function end() {
+      if (!mine() || restarting || exited) return;
       exited = true;
       if (xv) xv.unload().catch(() => {});
       store.flush();
       settleAll('The meeting core stopped.');
       if (!closed) { closed = true; push({ type: 'left', data: { reason: 'manual', why: failed ? 'core-failed' : 'core-exited' } }); }
-    });
+    }
     // THE CORE, FILE BY FILE. Each signed file is fetched, checked against the signed list and handed to the child, a
     // few at a time; the child runs nothing before 'start', which goes only once every file passed. This process never
     // holds the whole core (~5 M characters) or one message carrying all of it: it is an agent's long-lived parent (a camera
@@ -247,7 +265,8 @@ export async function coreTransport(url, cfg = {}) {
       try { child.kill(); } catch (e2) {}
       throw e;
     }
-    child.send({ t: 'start', url, origin: core.origin, storage: store.data, cfg: { session, release: core.build, followReleases: cfg.followReleases !== false, debugDir, log: !!cfg.log, noWebrtc: !wr, h264: cfg.camera === 'h264', werift: wr ? wr.main : null, opus: op ? op.main : null, opusNative: op ? op.native : null, libav: vp ? vp.main : null, meshC: meshC || undefined, xv: !!xv, xvH264: !!(xv && xv.decodeH264) } });
+    if (me.gone) { try { child.kill(); } catch (e) {} throw coded('core-unavailable', failed || 'The meeting core stopped before it started.'); }
+    child.send({ t: 'start', url, origin: core.origin, storage: store.data, cfg: { session, release: core.build, followReleases: cfg.followReleases !== false, debugDir, log: !!cfg.log, noWebrtc: !wr, h264: cfg.camera === 'h264', werift: wr ? wr.main : null, opus: op ? op.main : null, opusNative: op ? op.native : null, libav: vp ? vp.main : null, meshC: meshC || undefined, xv: !!xv, xvH264: !!(xv && xv.decodeH264) } }, () => {});
     return me;
   }
 
@@ -327,15 +346,21 @@ export async function coreTransport(url, cfg = {}) {
     },
     // the H.264 camera's access units: fire and forget (one per picture), no answer
     writeAu(au, ms) {
-      if (closed || exited || restarting) return false;
-      try { cur.child.send({ t: 'au', b: Buffer.from(au.buffer ? new Uint8Array(au.buffer, au.byteOffset, au.byteLength) : au).toString('base64'), ms: typeof ms === 'number' ? ms : Date.now() }); return true; } catch (e) { return false; }
+      if (closed || exited || restarting || cur.gone || !cur.child.connected) return false;
+      try { cur.child.send({ t: 'au', b: Buffer.from(au.buffer ? new Uint8Array(au.buffer, au.byteOffset, au.byteLength) : au).toString('base64'), ms: typeof ms === 'number' ? ms : Date.now() }, () => {}); return true; } catch (e) { return false; }
     },
     async call(name, args) {
       // a call made while the seat reloads goes to the seat that comes back
       if (restarting) { await restarting; await waitReady(60000); }
       if (closed || exited) return { ok: false, error: 'This meeting is closed.' };
+      if (cur.gone || !cur.child.connected) return { ok: false, error: 'The meeting core stopped.' };
       const id = ++nextId;
-      return new Promise((res) => { waiting.set(id, res); cur.child.send({ t: 'call', id, name: String(name), args: args || {} }); });
+      return new Promise((res) => {
+        waiting.set(id, res);
+        // a channel that closed under the send answers this call instead of throwing out of the agent
+        const lost = (e) => { if (e && waiting.delete(id)) res({ ok: false, error: 'The meeting core stopped.' }); };
+        try { cur.child.send({ t: 'call', id, name: String(name), args: args || {} }, lost); } catch (e) { lost(e); }
+      });
     },
     async close() {
       if (closed && (exited || !cur)) { push({ type: 'left', data: { reason: 'manual', why: 'closed' } }); return; }

@@ -35,6 +35,8 @@ EnvironmentFile=%E/gifos-camera/%i.env
 # small boards: fewer malloc arenas (the core process gets the same from the SDK)
 Environment=MALLOC_ARENA_MAX=2
 WorkingDirectory=%h
+# the state folder holds the room's host key and password: nothing it writes is readable by other users
+UMask=0077
 # eval: CAMERA_ARGS and CAMERA_ENCODER are read as a shell reads them, so a quoted title (--list "Front porch") stays one word
 ExecStart=/bin/sh -c 'eval "set -- $$CAMERA_ARGS $$CAMERA_ENCODER"; exec "$${NODE:?set NODE= in %E/gifos-camera/%i.env to the absolute path of Node 22}" --max-semi-space-size=2 "$$GIFOS_AGENT/examples/security-camera.mjs" "$$CAMERA_ROOM" --host-password-file "%E/gifos-camera/%i.host-password" --state "%h/.local/state/gifos-camera/%i" --name "$${CAMERA_NAME:-%i}" "$$@"'
 Restart=always
