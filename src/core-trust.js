@@ -5,6 +5,7 @@
 // is pinned here, never taken from the site (a hostile site would serve its own key).
 import crypto from 'node:crypto';
 import { coded } from './errors.js';
+import { readCapped, TooBig, deadline } from './fetch-capped.js';
 
 // The gifos.app domain signing key (public half; the same key signs the store's apps: https://gifos.app/gifos.key).
 export const GIFOS_CORE_KEYS = Object.freeze(['0Kv26DhQ3tTeGGjTjIAViSWlAgkXYM8xPxZu+AObDKY=']);
@@ -66,20 +67,27 @@ export async function openSignedCore(origin, opts = {}) {
   const keys = opts.keys && opts.keys.length ? opts.keys : GIFOS_CORE_KEYS;
   // path: a folder of the site that holds a signed core of its own (a release's /versions/<x>/); the root by default
   const base = new URL(opts.path || '/', origin).href;
-  const get = async (rel) => {
+  // each request and its body under one deadline; the body is cut off at its cap as it arrives (never held whole first)
+  const get = async (rel, cap = MAX_FILE) => {
     let last = null;
     for (let i = 0; i < 4; i++) {
-      let r;
-      try { r = await fetchFn(new URL(rel, base).href, { cache: 'no-store', redirect: 'error' }); }
-      catch (e) { last = e; await new Promise((res) => setTimeout(res, 250 * (i + 1))); continue; }
-      if (!r.ok) return { status: r.status };
-      const bytes = Buffer.from(await r.arrayBuffer());   // hash the bytes as served, then decode
-      if (bytes.length > MAX_FILE) throw coded('core-unavailable', 'This site\'s GifOS core has a file larger than any core file (' + rel + '), so it will not run.');
+      let r, bytes;
+      try {
+        r = await fetchFn(new URL(rel, base).href, { cache: 'no-store', redirect: 'error', signal: deadline(opts.fetchMs) });
+        if (!r.ok) { try { await r.body?.cancel(); } catch (e) {} return { status: r.status }; }
+        bytes = await readCapped(r, cap);   // hash the bytes as served, then decode
+      } catch (e) {
+        if (e instanceof TooBig) {
+          if (rel === SIG_PATH) throw coded('core-unavailable', NOT_SIGNED);
+          throw coded('core-unavailable', 'This site\'s GifOS core has a file larger than any core file (' + rel + '), so it will not run.');
+        }
+        last = e; await new Promise((res) => setTimeout(res, 250 * (i + 1))); continue;
+      }
       return { bytes, text: new TextDecoder().decode(bytes) };
     }
     throw coded('site-unreachable', 'Could not load the GifOS core from ' + base + ' (' + String((last && last.message) || last) + ').');
   };
-  const s = await get(SIG_PATH);
+  const s = await get(SIG_PATH, MAX_LIST);
   if (s.status === 404 && !opts.sigOnly) {
     const n = await get('js/core/node.js');
     if (n.status) throw coded('core-unavailable', 'This site has no GifOS core for agents (' + new URL('js/core/node.js', base).href + ' answered ' + n.status + '). Join without { core: true }.');

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- `audio.out.open({ rate })` with a rate the seat's port does not play (16000, 24000 and 48000 Hz) is resampled in the
+  SDK to one it does, so 8 kHz camera sound (`security-camera.mjs --rtsp-audio`) or a 22050 Hz voice plays at its own
+  speed and pitch. Before, it was played at 24 kHz: three times too fast for 8 kHz. The port's handle has `rate`.
+- Python: a `join()` that is cancelled or times out (`asyncio.wait_for`, Ctrl+C) stops its Node seat (stdin closed so it
+  leaves, then terminate and kill if it lingers). Before, the seat joined anyway with nobody driving it.
+- Core mode: the signed core, its list and version.json are read with a cap applied as the bytes arrive (256 KB for the
+  list, 8 MB a file, 64 KB for version.json) and a deadline per request (60 s, the body included); a body that fails
+  mid-read is retried and then reported as `site-unreachable`. Before, an endless answer was held whole (out of memory)
+  and a trickling one waited forever.
 - `say()` never hangs. A say in flight now ends when its seat moves to a new core (`{ stopped: 'rejoin' }`) or the meeting
   ends (`{ stopped: 'closed' }`: a left, a dead seat process, close()), in Node and Python alike. Before, a release or a
   crashed core mid-speech left `await meet.say()` waiting forever, and a bot's reply loop never answered again.

@@ -91,3 +91,20 @@ test('a signed core runs in a child that cannot write files, start programs, see
   delete process.env.GIFOS_TEST_SECRET;
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('an endless or a stalled answer from the site is cut off: never held whole, never waited on forever', async () => {
+  const { openSignedCore } = await import('../../src/core-trust.js');
+  let sent = 0;
+  const endless = async () => new Response(new ReadableStream({ pull(c) { sent += 65536; c.enqueue(new Uint8Array(65536)); } }), { status: 200 });
+  await assert.rejects(openSignedCore('https://evil.example.test/', { fetch: endless }), (e) => e.code === 'core-unavailable' && /not signed by GifOS/.test(e.message));
+  assert.ok(sent < 2 * 1024 * 1024, 'stopped reading the endless list after ' + sent + ' bytes');
+  const stalled = async (url, o) => new Response(new ReadableStream({ start(c) {
+    c.enqueue(new Uint8Array(10));
+    o.signal.addEventListener('abort', () => c.error(o.signal.reason));
+  } }), { status: 200 });
+  const t0 = Date.now();
+  const alive = setInterval(() => {}, 50);   // a real socket keeps the process up; the deadline's own timer does not
+  try { await assert.rejects(openSignedCore('https://slow.example.test/', { fetch: stalled, fetchMs: 100 }), (e) => e.code === 'site-unreachable'); }
+  finally { clearInterval(alive); }
+  assert.ok(Date.now() - t0 < 10000, 'a trickling answer ends at its deadline');
+});

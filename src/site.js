@@ -8,6 +8,9 @@
 //
 // version.json is a small revalidated fetch (ETag, 304), so one read a minute costs the site next to nothing.
 
+import { readCapped, deadline } from './fetch-capped.js';
+
+const MAX_VERSION_JSON = 64 * 1024;
 const VER = /^\d+(\.\d+){1,3}$/;
 const ok = (v) => (typeof v === 'string' && VER.test(v) ? v : '');
 
@@ -24,9 +27,10 @@ export function compareVersions(a, b) {
 export async function siteVersion(site, { fetchImpl } = {}) {
   const f = fetchImpl || globalThis.fetch;
   try {
-    const r = await f(String(site).replace(/\/+$/, '') + '/version.json?ts=' + Date.now(), { cache: 'no-store' });
+    const r = await f(String(site).replace(/\/+$/, '') + '/version.json?ts=' + Date.now(), { cache: 'no-store', signal: deadline() });
     if (!r || !r.ok) return null;
-    const j = await r.json();
+    // a few hundred bytes in practice: an endless or trickling answer is cut off, never held
+    const j = r.body && typeof r.body.getReader === 'function' ? JSON.parse((await readCapped(r, MAX_VERSION_JSON)).toString('utf8')) : await r.json();
     const latest = ok(j && j.latest);
     if (!latest) return null;
     return { latest, floor: ok(j.latestMeetFloor) || ok(j.meetFloor) };
