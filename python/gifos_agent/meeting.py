@@ -140,6 +140,11 @@ class Meeting:
         self.core = False
         self.link = None
         self._played = []  # futures waiting for the film now on the Stage to stop
+        # says in flight: id -> future. Each ends on its say.done, or when the seat it played on goes away ("rejoining":
+        # a new core never finishes the old one's clip; _finish: the seat closed), so `await say()` never hangs.
+        self._saying = {}
+        self._say_early = {}  # a say.done that came before the say call's answer (only while a call is out)
+        self._say_calls = 0
         self.app = _App(self)
         self._reader = asyncio.ensure_future(self._read())
 
@@ -179,6 +184,14 @@ class Meeting:
             self._ports.pop(port.id, None)
             port._push(None)
             return
+        if t == "rejoining":
+            self._settle_says("rejoin")
+        if t == "say.done" and isinstance(d, dict) and d.get("id"):
+            fut = self._saying.pop(d["id"], None)
+            if fut and not fut.done():
+                fut.set_result(d)
+            elif self._say_calls:
+                self._say_early[d["id"]] = d
         if t == "rejoined":  # core mode: the seat is back, seated, in a new core (an update): its ports open again there
             for p in list(self._ports.values()):
                 asyncio.ensure_future(self._reopen(p))
@@ -254,6 +267,13 @@ class Meeting:
             if not fut.done():
                 fut.set_result({"why": "closed"})
         self._played = []
+        self._settle_says("closed")
+
+    def _settle_says(self, why):
+        waiting, self._saying = self._saying, {}
+        for fut in waiting.values():
+            if not fut.done():
+                fut.set_result({"stopped": why})
 
     async def _send(self, msg):
         if self.closed:
@@ -374,29 +394,24 @@ class Meeting:
                 v = await v
             wav = v if isinstance(v, (bytes, bytearray)) else to_wav(v[0], v[1])
             args["wav"] = base64.b64encode(bytes(wav)).decode("ascii")
-        # listen before calling: a short clip can end before the answer to the call reaches us
-        ended, waiters = {}, {}
-
-        def done(d):
-            if not isinstance(d, dict) or not d.get("id"):
-                return
-            fut = waiters.pop(d["id"], None)
-            if fut and not fut.done():
-                fut.set_result(d)
-            else:
-                ended[d["id"]] = d
-        off = self.on("say.done", done)
+        # a short clip can end before the answer to the call reaches us: _event keeps that say.done
+        self._say_calls += 1
         try:
             r = await self.call("say", args)
-            if not wait:
-                return r
-            if r.get("id") in ended:
-                return dict(r, **ended[r["id"]])
-            fut = asyncio.get_running_loop().create_future()
-            waiters[r.get("id")] = fut
-            return dict(r, **(await fut))
         finally:
-            off()
+            self._say_calls -= 1
+        early = self._say_early.pop(r.get("id"), None)
+        if not self._say_calls:
+            self._say_early.clear()
+        if not wait:
+            return r
+        if early is not None:
+            return dict(r, **early)
+        if self.closed:
+            return dict(r, stopped="closed")
+        fut = asyncio.get_running_loop().create_future()
+        self._saying[r.get("id")] = fut
+        return dict(r, **(await fut))
 
     async def stop_saying(self):
         return await self.call("say.stop")

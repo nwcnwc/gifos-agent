@@ -81,6 +81,27 @@ test('say(): a say.done that arrives before the page answers the call still reso
   assert.equal(r.id, 'say7');
 });
 
+test('say(): a say in flight ends when the seat moves to a new core or the meeting ends (it never hangs)', async () => {
+  const hung = (p) => Promise.race([p, new Promise((res) => setTimeout(() => res('hung'), 500))]);
+  let n = 0;
+  const t = fakeTransport({ say: () => ({ ok: true, id: 'say' + (++n), ms: 5000 }) });
+  const meet = new Meeting(t, { tts: async () => ({ pcm: new Int16Array(240), rate: 24000 }) });
+  const p1 = meet.say('Long answer');
+  await tick(); await tick();
+  t.emit('rejoining', { reason: 'update' });
+  const r1 = await hung(p1);
+  assert.notEqual(r1, 'hung', 'a say across a rejoin hung');
+  assert.equal(r1.stopped, 'rejoin');
+  const p2 = meet.say('Another long answer');
+  await tick(); await tick();
+  t.emit('left', { reason: 'network', why: 'core-exited' });
+  const r2 = await hung(p2);
+  assert.notEqual(r2, 'hung', 'a say across a seat death hung');
+  assert.equal(r2.stopped, 'closed');
+  assert.equal(meet.saying.size, 0);
+  assert.equal(meet.sayEarly.size, 0);
+});
+
 test('video.in: frames come only from the port that was opened; close stops it', async () => {
   const t = fakeTransport({ 'video.in.open': () => ({ ok: true, port: 'video.in:1', source: 'direct', blurred: true }) });
   const meet = new Meeting(t);

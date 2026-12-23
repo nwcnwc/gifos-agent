@@ -41,6 +41,8 @@ FAKE = textwrap.dedent(r'''
                 out({"id": m["id"], "ok": False, "error": "No voice: pass { tts } to join(), or install kokoro-js."}); continue
             w = base64.b64decode(a["wav"])
             ok = w[:4] == b"RIFF" and w[8:12] == b"WAVE"
+            if a.get("text", "").startswith("LONG"):   # a long clip: no say.done before the seat moves or dies
+                out({"id": m["id"], "ok": True, "answer": {"ok": True, "id": "say%d" % len(log), "ms": 60000}}); continue
             # say.done may come before the call's answer (a short clip on a busy page)
             out({"event": {"type": "say.done", "data": {"id": "say7", "stopped": False}}})
             out({"id": m["id"], "ok": True, "answer": {"ok": True, "id": "say7", "ms": 1000, "wavOk": ok, "text": a.get("text"), "interrupt": a.get("interrupt")}})
@@ -56,6 +58,11 @@ FAKE = textwrap.dedent(r'''
             out({"id": m["id"], "ok": True, "answer": {"ok": True}})
             out({"event": {"type": "port.closed", "data": {"port": "audio.in:3", "why": "left"}}})
             out({"event": {"type": "rejoined", "data": {"reason": "update", "seated": True}}})
+        elif c == "move":   # the seat starts moving to a new core (its old clip is gone with the old one)
+            out({"id": m["id"], "ok": True, "answer": {"ok": True}})
+            out({"event": {"type": "rejoining", "data": {"reason": "update"}}})
+        elif c == "die":    # the seat process dies mid-speech
+            sys.exit(9)
         elif c == "audio.in.close":
             out({"id": m["id"], "ok": True, "answer": {"ok": True}})
             out({"event": {"type": "port.closed", "data": {"port": a.get("port"), "why": "closed"}}})
@@ -199,6 +206,23 @@ class MeetingTest(unittest.TestCase):
             self.assertIs(r["stopped"], False)         # say.done reached it though it came before the answer
             self.assertTrue(r["wavOk"])
             self.assertEqual((r["text"], r["interrupt"]), ("Hello there", "never"))
+            await meet.leave()
+        self.run_async(go())
+
+    def test_say_in_flight_ends_when_the_seat_moves_or_dies(self):
+        async def go():
+            meet = await join("https://example.invalid/meet/x", name="Pyra", owner="Sam", command=CMD, tts=lambda t: (tone(), 24000))
+            first = asyncio.ensure_future(meet.say("LONG answer"))
+            await asyncio.sleep(0.3)
+            await meet.call("move")
+            r = await asyncio.wait_for(first, 5)       # a say across a rejoin never hangs
+            self.assertEqual(r["stopped"], "rejoin")
+            second = asyncio.ensure_future(meet.say("LONG again"))
+            await asyncio.sleep(0.3)
+            with self.assertRaises(MeetingError):
+                await meet.call("die")
+            r = await asyncio.wait_for(second, 5)      # nor across the seat's death
+            self.assertEqual(r["stopped"], "closed")
             await meet.leave()
         self.run_async(go())
 

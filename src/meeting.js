@@ -29,6 +29,11 @@ export class Meeting {
     this.held = new Set();    // every port this Meeting opened and has not closed (PORTS OUTLIVE THE SEAT)
     this.ports = new Map();   // the port id each one has on the seat now -> its record
     this.closed = false;
+    // SAYS IN FLIGHT: id -> finish. Every say ends from one place: its say.done, or the seat it played on going away
+    // ('rejoining': a new core never finishes the old one's clip; _end: the meeting closed), so `await say()` never hangs.
+    this.saying = new Map();
+    this.sayEarly = new Map();   // a say.done that came before the say call's answer (only while a call is out)
+    this.sayCalls = 0;
     this.t.onEvent((ev) => this._event(ev));
     const self = this;
     this.audio = {
@@ -100,7 +105,11 @@ export class Meeting {
     if (port && ev.type === 'port.closed') { if (ev.data.why !== 'left') this._drop(port); return; }
     // THE SEAT CAME BACK in a new core (core mode: an update, a freeze resume, a relay that turned its old version away):
     // every port this Meeting opened opens again there, once the seat is seated.
-    if (ev.type === 'rejoining') for (const p of this.held) p.live = false;
+    if (ev.type === 'rejoining') { for (const p of this.held) p.live = false; this._settleSays('rejoin'); }
+    if (ev.type === 'say.done' && ev.data && ev.data.id) {
+      const w = this.saying.get(ev.data.id);
+      if (w) { this.saying.delete(ev.data.id); w(ev.data); } else if (this.sayCalls > 0) this.sayEarly.set(ev.data.id, ev.data);
+    }
     if (ev.type === 'rejoined') for (const p of this.held) this._reopen(p);
     for (const fn of this.handlers.get(ev.type) || []) { try { fn(ev.data); } catch (e) { /* a handler's fault is its own */ } }
     for (const fn of this.handlers.get('*') || []) { try { fn(ev); } catch (e) {} }
@@ -131,22 +140,23 @@ export class Meeting {
     if (!tts) throw new Error('No voice: pass { tts } to join(), or install kokoro-js.');
     const v = await tts(String(text), opts);
     const wav = v.wav ? v.wav : toWav(v.pcm, v.rate);
-    // Listen before calling: a busy page can finish a short clip before its answer to the call reaches us.
-    const ended = new Map();
-    const waiters = new Map();
-    const off = this.on('say.done', (d) => {
-      if (!d || !d.id) return;
-      const w = waiters.get(d.id);
-      if (w) w(d); else ended.set(d.id, d);
-    });
+    // A busy page can finish a short clip before its answer to the call reaches us: _event keeps that say.done.
     let r;
+    this.sayCalls++;
     try { r = await this.call('say', { text: String(text), wav: b64(wav), interrupt: opts.interrupt || 'stop' }); }
-    catch (e) { off(); throw e; }
-    if (opts.wait === false) { off(); return r; }
-    return new Promise((resolve) => {
-      const finish = (d) => { off(); resolve({ ...r, ...d }); };
-      if (ended.has(r.id)) finish(ended.get(r.id)); else waiters.set(r.id, finish);
-    });
+    finally { this.sayCalls--; }
+    const early = this.sayEarly.get(r.id);
+    this.sayEarly.delete(r.id);
+    if (!this.sayCalls) this.sayEarly.clear();
+    if (opts.wait === false) return r;
+    if (early) return { ...r, ...early };
+    if (this.closed) return { ...r, stopped: 'closed' };
+    return new Promise((resolve) => { this.saying.set(r.id, (d) => resolve({ ...r, ...d })); });
+  }
+  _settleSays(why) {
+    const all = [...this.saying.values()];
+    this.saying.clear();
+    for (const finish of all) finish({ stopped: why });
   }
   stopSaying() { return this.call('say.stop'); }
   // What this seat may do: the signed line items it holds now ({signed, label, roomLimit, admitAtFullDoor, captureOpenRoom,
@@ -369,6 +379,7 @@ export class Meeting {
     for (const p of this.held) { p.closed = true; if (p.q) p.q.end(); }
     this.held.clear();
     if (this._play_end) this._play_end('closed');
+    this._settleSays('closed');
     this.queues.clear(); this.ports.clear();
     this._closing = Promise.resolve().then(() => this.t.close()).catch(() => {});
     return this._closing;
