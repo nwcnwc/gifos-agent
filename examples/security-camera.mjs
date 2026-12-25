@@ -156,6 +156,10 @@ source.on('exit', (x) => { if (!stopping) fail('the camera source stopped: ' + J
 const meet = await joinRoom();
 log('joined', { link: meet.link });
 console.log('The room: ' + meet.link);
+if (roomPassword) {
+  log('room-password', { is: meet.roomLock });
+  console.log('Room password: ' + (meet.roomLock === 'changed' ? 'changed. Everyone who was in must type the new one.' : meet.roomLock === 'set' ? 'set.' : 'unchanged.'));
+}
 if (opt('listed')) console.log('Keeping the gifos.tv listing live: ' + opt('listed'));
 const feed = await pipeCamera(meet, source);   // No blur: the camera consents to clear video
 log('camera', { on: true });

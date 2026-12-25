@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `roomPassword`: the hosted room follows the configured password. The seat compares it with the room's own at every join:
+  the same one changes nothing (a restart never sends anyone to the door), another one re-keys the room, and everyone who
+  was in must type the new one. `meet.roomLock` says which: `kept`, `set` or `changed` (the camera example prints it). A
+  seat whose kept password the door refuses tries the configured one. An empty `roomPassword` is refused.
 - `audio.out.open({ rate })` with a rate the seat's port does not play (16000, 24000 and 48000 Hz) is resampled in the
   SDK to one it does, so 8 kHz camera sound (`security-camera.mjs --rtsp-audio`) or a 22050 Hz voice plays at its own
   speed and pitch. Before, it was played at 24 kHz: three times too fast for 8 kHz. The port's handle has `rate`.

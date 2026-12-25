@@ -88,7 +88,22 @@ export function seated(meet, ms) {
 // moves it only for the floor and an emergency. A core seat starts on the live release (version.json "latest", the
 // signed /versions/<x>/ folder), the release the meeting's people run; edge: true starts it on the site root (the edge
 // build). Sent to the door (a password change, a ban), it emits 'left' { reason }.
+// roomPassword (with hostPassword): the hosted room's door password. The seat compares it with the one the room has and
+// changes the room only when they differ (meet.roomLock says which: 'kept', 'set' or 'changed'). A change re-keys the room:
+// everyone else must type the new password. The seat knocks with the password its profile keeps (the room may still have
+// that one); when the door refuses it, with roomPassword (a run that ended just after it changed the room).
 export async function join(url, opts = {}) {
+  if (!opts.roomPassword) return joinOnce(url, opts);
+  const roomPassword = String(opts.roomPassword).trim();   // the page trims it too
+  if (!roomPassword) throw coded('invalid-option', 'roomPassword is empty.');
+  opts = Object.assign({}, opts, { roomPassword });
+  try { return await joinOnce(url, opts); } catch (e) {
+    if (e.code !== 'password' || opts.password === roomPassword) throw e;
+    return joinOnce(url, Object.assign({}, opts, { password: roomPassword }));
+  }
+}
+
+async function joinOnce(url, opts) {
   const name = agentName(opts.name, opts.owner);
   let store = {};
   if (opts.camera && opts.camera !== 'h264') throw coded('invalid-option', "camera is 'h264' (an H.264 encoder's output), the only encoded camera a core seat takes.");
@@ -124,7 +139,7 @@ export async function join(url, opts = {}) {
     const st = await meet.state().catch(() => null);
     if (!(st && st.joined)) await sit; else sit.catch(() => {});
     if (opts.owner || opts.notesTo) await meet.profile({ owner: opts.owner, notesTo: opts.notesTo }).catch(() => {});
-    if (opts.roomPassword) await lockRoom(meet, opts.roomPassword);
+    if (opts.roomPassword) meet.roomLock = await lockRoom(meet, opts.roomPassword);
   } catch (e) {
     sit.catch(() => {});
     await context.close().catch(() => {});
@@ -135,15 +150,19 @@ export async function join(url, opts = {}) {
 
 // roomPassword: the hosted room's door password, set by its host once seated (the host's Save in the room's guard
 // settings). A hosted room shows clear video only with a password set, its host present and the tile's own consent.
-// Setting a password sends every other seat to the door, so a host that comes back (a restart) and already holds the
-// room's password (its profile kept it) leaves the door as it is.
-async function lockRoom(meet, pw, ms = 30000) {
+// The room's own page compares: it answers whether the room's password is this one, so nothing is kept here to compare
+// with. Setting a password sends every other seat to the door, so a host that comes back (a restart) to a room that has
+// this password already leaves the door as it is. -> 'kept' | 'set' (the room had none) | 'changed'
+export async function lockRoom(meet, pw, ms = 30000) {
   const end = Date.now() + ms;
   let last = null;
   for (;;) {
-    const st = await meet.state().catch(() => null);
-    if (st && st.room && st.room.locked) return;
-    try { await meet.call('room', { op: 'guard.password', args: { value: String(pw) } }); return; } catch (e) { last = e; }
+    try {
+      const { v } = await meet.call('room', { op: 'guard.state', args: { want: pw } });
+      if (v && v.password_ok === true) return 'kept';
+      await meet.call('room', { op: 'guard.password', args: { value: pw } });
+      return v && v.password_set ? 'changed' : 'set';
+    } catch (e) { last = e; }
     if (Date.now() > end) throw coded('lock-failed', 'The room password could not be set: ' + ((last && last.message) || 'no answer'));
     await new Promise((r) => setTimeout(r, 1000));
   }
@@ -163,7 +182,7 @@ async function joinCore(url, name, profile, opts) {
     const st = await meet.state().catch(() => null);
     if (!(st && st.joined)) await sit; else sit.catch(() => {});
     if (opts.owner || opts.notesTo) await meet.profile({ owner: opts.owner, notesTo: opts.notesTo }).catch(() => {});
-    if (opts.roomPassword) await lockRoom(meet, opts.roomPassword);
+    if (opts.roomPassword) meet.roomLock = await lockRoom(meet, opts.roomPassword);
   } catch (e) {
     sit.catch(() => {});
     await transport.close().catch(() => {});

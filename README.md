@@ -64,7 +64,8 @@ pictures go through the core's Node media plane. The seat takes its row's duties
 H.264 encoder (a camera module's hardware encoder, `rpicam-vid`, `ffmpeg`): join with `camera: 'h264'` and feed
 `meet.video.out.open({ codec: 'h264' })` the encoder's access units, which leave with no re-encode (see
 [docs/security-camera.md](docs/security-camera.md)). `hostPassword` and `roomPassword` work in core mode too: the seat
-hosts the room and sets its door password.
+hosts the room and sets its door password. The room follows `roomPassword`: join with another one and the room is re-keyed
+(everyone else must type the new one); `meet.roomLock` says `kept`, `set` or `changed`.
 
 More in `examples/`:
 - `echo-bot.mjs <link>`: runnable, no model or keys; answers chat, speaks, raises its hand, reports frame stats, leaves on "leave". Needs `espeak-ng`.

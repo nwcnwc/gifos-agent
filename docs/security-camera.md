@@ -158,7 +158,9 @@ behind a pipe cannot be asked for one).
 
 - The host password: `--host-password-file <file>` (mode 600). It never appears on a command line, in the process
   list or in a log, and there is one copy of it. `GIFOS_HOST_PASSWORD` in the environment works too.
-- A private camera's room password: `--room-password-file <file>` (or `GIFOS_ROOM_PASSWORD`).
+- A private camera's room password: `--room-password-file <file>` (or `GIFOS_ROOM_PASSWORD`). To stop someone from
+  watching, put a new password in the file and restart the camera: it prints `Room password: changed`, and everyone who
+  was in must type the new one. A restart with the same password disturbs nobody.
 - An IP camera's password rides in its URL: put the URL in `GIFOS_RTSP_URL` (in the unit's environment file, mode
   600), never `--rtsp` on the command line.
 - The seat's profile (its person key and the room's host key) lives in the `--state` folder; keep it private too.
